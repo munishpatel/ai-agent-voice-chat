@@ -1,0 +1,71 @@
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from pydantic import Field
+from qdrant_client import AsyncQdrantClient
+
+from app.core.config import Settings
+from app.main import create_app
+from app.rag import Document, RetrievedDocument
+
+
+@pytest.fixture
+def settings() -> Settings:
+    return Settings(
+        _env_file=None,
+        qdrant_url="http://qdrant.test",
+        qdrant_api_key="test-qdrant-key",
+        anthropic_api_key="test-key",
+    )
+
+
+@pytest.fixture
+def client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    # Use an embedded, in-memory Qdrant instead of the real cluster.
+    monkeypatch.setattr("app.main.build_qdrant_client", lambda _: AsyncQdrantClient(":memory:"))
+
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+class FakeVectorStore:
+    def __init__(self, documents: list[RetrievedDocument] | None = None) -> None:
+        self.documents = documents or []
+
+    async def add(self, documents: list[Document]) -> None:
+        pass
+
+    async def search(self, query: str, top_k: int) -> list[RetrievedDocument]:
+        return self.documents[:top_k]
+
+
+class FakeChatModel(BaseChatModel):
+    """Returns canned replies and records the messages it was sent."""
+
+    responses: list[AIMessage]
+    requests: list[list[BaseMessage]] = Field(default_factory=list)
+
+    @property
+    def _llm_type(self) -> str:
+        return "fake"
+
+    def _generate(self, messages: list[BaseMessage], *args: Any, **kwargs: Any) -> ChatResult:
+        self.requests.append(list(messages))
+        return ChatResult(generations=[ChatGeneration(message=self.responses.pop(0))])
+
+
+def make_message(text: str = "", stop_reason: str = "end_turn") -> AIMessage:
+    content: list[str | dict] = [{"type": "thinking", "thinking": "", "signature": "sig"}]
+    if text:
+        content.append({"type": "text", "text": text})
+
+    return AIMessage(
+        content=content,
+        response_metadata={"model_name": "claude-opus-5-5", "stop_reason": stop_reason},
+        usage_metadata={"input_tokens": 100, "output_tokens": 20, "total_tokens": 120},
+    )

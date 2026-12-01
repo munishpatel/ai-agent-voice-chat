@@ -1,0 +1,49 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.agent import AgentError, LangGraphOrchestrator, build_chat_model
+from app.api.router import api_router
+from app.core.config import Settings, get_settings
+from app.rag import QdrantVectorStore, build_qdrant_client
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        qdrant = build_qdrant_client(settings)
+        vector_store = QdrantVectorStore(
+            qdrant, settings.qdrant_collection, settings.embedding_model
+        )
+        await vector_store.ensure_collection()
+
+        app.state.vector_store = vector_store
+        app.state.orchestrator = LangGraphOrchestrator(
+            vector_store, build_chat_model(settings), top_k=settings.retrieval_top_k
+        )
+        yield
+
+        await qdrant.close()
+
+    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(api_router, prefix=settings.api_prefix)
+
+    @app.exception_handler(AgentError)
+    async def handle_agent_error(_: Request, exc: AgentError) -> JSONResponse:
+        status_code = (
+            status.HTTP_503_SERVICE_UNAVAILABLE if exc.retryable else status.HTTP_502_BAD_GATEWAY
+        )
+        return JSONResponse(status_code=status_code, content={"detail": exc.message})
+
+    return app

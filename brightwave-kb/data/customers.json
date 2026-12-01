@@ -1,0 +1,113 @@
+{
+  "_meta": {
+    "description": "Mock customer records for the identity, subscription and contract tools. Fictional data.",
+    "mock_now": "2026-12-01",
+    "verification": "A user is verified when BOTH email and phone_last4 match."
+  },
+  "customers": [
+    {
+      "customer_id": "C-1001", "name": "Priya Nair", "email": "priya@nair-design.example", "phone_last4": "4821",
+      "role": "owner", "workspace": "nair-design", "tier": "pro",
+      "subscription": {"status": "active", "billing_interval": "annual", "seats": 8, "price_per_seat": 10.0, "amount": 960.0, "start_date": "2026-02-14", "current_period_end": "2027-02-14", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9001", "date": "2026-02-14", "amount": 960.0, "status": "paid"}],
+      "notes": "Happy path. Eligible for 2FA reset, seat changes, plan upgrade."
+    },
+    {
+      "customer_id": "C-1002", "name": "Marcus Lee", "email": "marcus@leeworks.example", "phone_last4": "1177",
+      "role": "owner", "workspace": "leeworks", "tier": "free",
+      "subscription": {"status": "active", "billing_interval": null, "seats": 2, "price_per_seat": 0.0, "amount": 0.0, "start_date": "2026-03-03", "current_period_end": null, "auto_renew": false, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [],
+      "notes": "Free tier. Community support only. Can upgrade or start a trial."
+    },
+    {
+      "customer_id": "C-1003", "name": "Elena Rossi", "email": "elena.rossi@bluepeak.example", "phone_last4": "6620",
+      "role": "owner", "workspace": "bluepeak", "tier": "business",
+      "subscription": {"status": "past_due", "billing_interval": "monthly", "seats": 12, "price_per_seat": 24.0, "amount": 288.0, "start_date": "2026-01-26", "current_period_end": "2026-12-26", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9003", "date": "2026-11-26", "amount": 288.0, "status": "failed", "failure_reason": "card_declined"}],
+      "notes": "Payment failed 5 days ago (day 5). Retries done on day 1 and 3; day 7 retry pending; read-only at day 14."
+    },
+    {
+      "customer_id": "C-1004", "name": "Daniel Okafor", "email": "daniel.okafor@meridian-corp.example", "phone_last4": "9034",
+      "role": "owner", "workspace": "meridian-corp", "tier": "enterprise",
+      "subscription": {"status": "active", "billing_interval": "annual", "seats": 120, "price_per_seat": null, "amount": null, "start_date": "2025-09-01", "current_period_end": "2027-08-31", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": {"contract_id": "CT-5004", "status": "active", "term_months": 24, "start_date": "2025-09-01", "end_date": "2027-08-31", "auto_renew": true, "non_renewal_notice_deadline": "2027-07-02", "early_termination_allowed": false, "csm": "Rhea Collins", "account_executive": "Tomas Brandt"},
+      "recent_charges": [],
+      "notes": "Active Enterprise. Contract questions go to AE. Refunds, discounts and early termination must be escalated."
+    },
+    {
+      "customer_id": "C-1005", "name": "Sofia Alvarez", "email": "sofia@novacraft.example", "phone_last4": "3158",
+      "role": "owner", "workspace": "novacraft", "tier": "business",
+      "subscription": {"status": "active", "billing_interval": "annual", "seats": 15, "price_per_seat": 20.0, "amount": 3600.0, "start_date": "2025-12-11", "current_period_end": "2026-12-11", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9005", "date": "2025-12-11", "amount": 3600.0, "status": "paid"}],
+      "notes": "Renews in 10 days. Auto-renew can still be turned off (needs 7+ days notice). Past 30-day refund window."
+    },
+    {
+      "customer_id": "C-1006", "name": "Hiro Tanaka", "email": "hiro.tanaka@orbitlogistics.example", "phone_last4": "7745",
+      "role": "owner", "workspace": "orbit-logistics", "tier": "enterprise",
+      "subscription": {"status": "read_only", "billing_interval": "annual", "seats": 60, "price_per_seat": null, "amount": null, "start_date": "2024-10-31", "current_period_end": "2026-10-31", "auto_renew": false, "cancel_at_period_end": false},
+      "contract": {"contract_id": "CT-5006", "status": "expired", "term_months": 24, "start_date": "2024-11-01", "end_date": "2026-10-31", "auto_renew": false, "grace_period_ended": "2026-11-30", "suspension_date": "2026-12-30", "early_termination_allowed": false, "csm": "Ivan Mora", "account_executive": "Tomas Brandt"},
+      "recent_charges": [],
+      "notes": "Contract expired 2026-10-31. Grace ended 2026-11-30. Now read-only until suspension on 2026-12-30. Renewal goes through AE."
+    },
+    {
+      "customer_id": "C-1007", "name": "Amara Singh", "email": "amara@fieldbridge.example", "phone_last4": "2209",
+      "role": "owner", "workspace": "fieldbridge", "tier": "business",
+      "subscription": {"status": "trialing", "billing_interval": null, "seats": 4, "price_per_seat": 0.0, "amount": 0.0, "start_date": "2026-11-23", "current_period_end": "2026-12-07", "auto_renew": false, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [],
+      "notes": "Business trial, day 9 of 14, no card. Moves to Free on 2026-12-07 unless paid plan chosen."
+    },
+    {
+      "customer_id": "C-1008", "name": "Tom Becker", "email": "tom.becker@halcyon.example", "phone_last4": "5502",
+      "role": "owner", "workspace": "halcyon", "tier": "pro",
+      "subscription": {"status": "cancelled", "billing_interval": "monthly", "seats": 6, "price_per_seat": 12.0, "amount": 72.0, "start_date": "2026-04-20", "current_period_end": "2026-12-20", "auto_renew": false, "cancel_at_period_end": true},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9008", "date": "2026-11-20", "amount": 72.0, "status": "paid"}],
+      "notes": "Already cancelled. Access continues to 2026-12-20. Monthly plan, so no refund."
+    },
+    {
+      "customer_id": "C-1009", "name": "Lina Haddad", "email": "lina@sparrowstudio.example", "phone_last4": "3350",
+      "role": "owner", "workspace": "sparrow-studio", "tier": "pro",
+      "subscription": {"status": "active", "billing_interval": "annual", "seats": 5, "price_per_seat": 10.0, "amount": 600.0, "start_date": "2026-11-20", "current_period_end": "2027-11-20", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9009", "date": "2026-11-20", "amount": 600.0, "status": "paid"}],
+      "notes": "Within 30-day refund window but $600 exceeds the $250 agent limit, so refund must be escalated to a human."
+    },
+    {
+      "customer_id": "C-1010", "name": "Chris Walker", "email": "chris@gridline.example", "phone_last4": "8816",
+      "role": "owner", "workspace": "gridline", "tier": "business",
+      "subscription": {"status": "suspended", "billing_interval": "monthly", "seats": 8, "price_per_seat": 24.0, "amount": 192.0, "start_date": "2026-02-02", "current_period_end": "2026-11-02", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9010", "date": "2026-10-02", "amount": 192.0, "status": "failed", "failure_reason": "expired_card"}],
+      "notes": "Unpaid over 30 days, so suspended. Data retained 60 days after suspension. Paying the balance restores access."
+    },
+    {
+      "customer_id": "C-1011", "name": "Jonas Weber", "email": "jonas@weberlabs.example", "phone_last4": "4093",
+      "role": "owner", "workspace": "weber-labs", "tier": "pro",
+      "subscription": {"status": "active", "billing_interval": "annual", "seats": 1, "price_per_seat": 10.0, "amount": 120.0, "start_date": "2026-11-25", "current_period_end": "2027-11-25", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9011", "date": "2026-11-25", "amount": 120.0, "status": "paid"}],
+      "notes": "Within 30-day refund window and under $250, so the agent can refund it directly."
+    },
+    {
+      "customer_id": "C-1012", "name": "Nadia Petrova", "email": "nadia@kestrelapps.example", "phone_last4": "6071",
+      "role": "owner", "workspace": "kestrel-apps", "tier": "pro",
+      "subscription": {"status": "active", "billing_interval": "monthly", "seats": 3, "price_per_seat": 12.0, "amount": 36.0, "start_date": "2026-06-28", "current_period_end": "2026-12-28", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [{"charge_id": "ch_9012a", "date": "2026-11-28", "amount": 36.0, "status": "paid"}, {"charge_id": "ch_9012b", "date": "2026-11-28", "amount": 36.0, "status": "paid"}],
+      "notes": "Duplicate charge 3 days ago (billing error within 7 days). Refund ch_9012b for $36."
+    },
+    {
+      "customer_id": "C-1013", "name": "Jordan Kim", "email": "jordan@nair-design.example", "phone_last4": "0912",
+      "role": "member", "workspace": "nair-design", "tier": "pro",
+      "subscription": {"status": "active", "billing_interval": "annual", "seats": 8, "price_per_seat": 10.0, "amount": 960.0, "start_date": "2026-02-14", "current_period_end": "2027-02-14", "auto_renew": true, "cancel_at_period_end": false},
+      "contract": null,
+      "recent_charges": [],
+      "notes": "Member of Priya's workspace. Cannot cancel or refund, since only Owner or Billing Admin can."
+    }
+  ]
+}
