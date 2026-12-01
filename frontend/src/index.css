@@ -1,0 +1,32 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --color-ink: #1a1a1a;
+  --color-muted: #6b6b6b;
+  --color-hover: #f2f2f2;
+
+  --color-composer: #303030;
+  --color-composer-border: #3d3d3d;
+  --color-composer-hover: #424242;
+  --color-composer-text: #f5f5f5;
+  --color-composer-placeholder: #8e8e8e;
+  --color-composer-icon: #d4d4d4;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    @apply h-full;
+  }
+
+  body {
+    @apply bg-white font-sans text-ink antialiased;
+  }
+
+  button:not(:disabled) {
+    @apply cursor-pointer;
+  }
+}
