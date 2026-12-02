@@ -3,7 +3,12 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from app.agent import Orchestrator
+from app.core.config import Settings
 from app.rag import VectorStore
+
+
+def get_app_settings(request: Request) -> Settings:
+    return request.app.state.settings
 
 
 def get_orchestrator(request: Request) -> Orchestrator:
@@ -14,5 +19,6 @@ def get_vector_store(request: Request) -> VectorStore:
     return request.app.state.vector_store
 
 
+SettingsDep = Annotated[Settings, Depends(get_app_settings)]
 OrchestratorDep = Annotated[Orchestrator, Depends(get_orchestrator)]
 VectorStoreDep = Annotated[VectorStore, Depends(get_vector_store)]

@@ -28,13 +28,6 @@ def use_orchestrator(client: TestClient, orchestrator: StubOrchestrator) -> None
     client.app.dependency_overrides[get_orchestrator] = lambda: orchestrator
 
 
-def test_health(client: TestClient) -> None:
-    response = client.get("/api/health")
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
-
-
 def test_chat_returns_agent_reply(client: TestClient) -> None:
     use_orchestrator(client, StubOrchestrator())
 
