@@ -79,7 +79,7 @@ def test_chat_model_request_uses_configured_options(settings: Settings) -> None:
 
     payload = llm._get_request_payload([HumanMessage("Hi")])
 
-    assert payload["model"] == "claude-opus-5-5"
+    assert payload["model"] == "claude-haiku-5-5"
     assert payload["output_config"] == {"effort": "medium"}
     assert payload["betas"] == [FALLBACK_BETA]
     assert payload["fallbacks"] == "default"
