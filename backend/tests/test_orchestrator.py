@@ -7,7 +7,6 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.agent import AgentError, LangGraphOrchestrator, build_chat_model
-from app.agent.llm import FALLBACK_BETA
 from app.agent.prompts import REFUSAL_REPLY
 from app.core.config import Settings
 from app.rag import RetrievedDocument
@@ -81,6 +80,6 @@ def test_chat_model_request_uses_configured_options(settings: Settings) -> None:
 
     assert payload["model"] == "claude-haiku-5-5"
     assert payload["output_config"] == {"effort": "medium"}
-    assert payload["betas"] == [FALLBACK_BETA]
-    assert payload["fallbacks"] == "default"
+    assert "betas" not in payload
+    assert "fallbacks" not in payload
     assert payload["cache_control"] == {"type": "ephemeral"}
