@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 from pydantic import SecretStr
 
-from app.api.deps import SettingsDep
+from app.api.deps import SettingsDep, VectorStoreDep
 from app.core.config import Settings
 from app.schemas.health import HealthResponse, ServicesStatus, ServiceStatus
 
@@ -32,5 +32,9 @@ def services_status(settings: Settings) -> ServicesStatus:
 
 
 @router.get("/health", response_model=HealthResponse)
-async def health(settings: SettingsDep) -> HealthResponse:
-    return HealthResponse(model=settings.llm_model, services=services_status(settings))
+async def health(settings: SettingsDep, vector_store: VectorStoreDep) -> HealthResponse:
+    return HealthResponse(
+        model=settings.llm_model,
+        services=services_status(settings),
+        qdrant=await vector_store.status(),
+    )

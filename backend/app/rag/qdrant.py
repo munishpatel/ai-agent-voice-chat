@@ -1,9 +1,19 @@
+import asyncio
+import logging
 from uuid import NAMESPACE_URL, uuid5
 
 from qdrant_client import AsyncQdrantClient, models
 
 from app.core.config import Settings
-from app.rag.base import Document, RetrievedDocument
+from app.rag.base import Document, RetrievedDocument, VectorStoreStatus
+
+logger = logging.getLogger(__name__)
+
+# The payload is the whole Document, so metadata fields are nested under `metadata.`.
+INDEXED_KEYWORD_FIELDS = ("metadata.tiers", "metadata.category", "metadata.doc_id")
+
+# Seconds allowed for a whole status check.
+STATUS_TIMEOUT = 2.0
 
 
 def build_qdrant_client(settings: Settings) -> AsyncQdrantClient:
@@ -38,6 +48,15 @@ class QdrantVectorStore:
             ),
         )
 
+    async def ensure_payload_indexes(self) -> None:
+        """Index the fields used in filters. Qdrant ignores indexes that already exist."""
+        for field in INDEXED_KEYWORD_FIELDS:
+            await self._client.create_payload_index(
+                collection_name=self._collection,
+                field_name=field,
+                field_schema=models.PayloadSchemaType.KEYWORD,
+            )
+
     async def add(self, documents: list[Document]) -> None:
         points = [
             models.PointStruct(
@@ -60,6 +79,19 @@ class QdrantVectorStore:
             RetrievedDocument(**(point.payload or {}), score=point.score)
             for point in response.points
         ]
+
+    async def status(self) -> VectorStoreStatus:
+        status = VectorStoreStatus(reachable=False)
+        try:
+            async with asyncio.timeout(STATUS_TIMEOUT):
+                exists = await self._client.collection_exists(self._collection)
+                status = VectorStoreStatus(reachable=True, collection_exists=exists)
+                if exists:
+                    status.points_count = (await self._client.count(self._collection)).count
+        except Exception as exc:
+            # Only the type: Qdrant errors can carry response headers and bodies.
+            logger.warning("Qdrant status check failed: %s", type(exc).__name__)
+        return status
 
     def _embed(self, text: str) -> models.Document:
         return models.Document(text=text, model=self._embedding_model)

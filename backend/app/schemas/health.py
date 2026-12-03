@@ -2,6 +2,8 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from app.rag import VectorStoreStatus
+
 ServiceStatus = Literal["configured", "missing"]
 
 
@@ -16,3 +18,4 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     model: str
     services: ServicesStatus
+    qdrant: VectorStoreStatus
