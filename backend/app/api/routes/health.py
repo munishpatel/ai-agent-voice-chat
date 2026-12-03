@@ -33,4 +33,4 @@ def services_status(settings: Settings) -> ServicesStatus:
 
 @router.get("/health", response_model=HealthResponse)
 async def health(settings: SettingsDep) -> HealthResponse:
-    return HealthResponse(services=services_status(settings))
+    return HealthResponse(model=settings.llm_model, services=services_status(settings))
