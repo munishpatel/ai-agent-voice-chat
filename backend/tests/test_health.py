@@ -24,12 +24,15 @@ def clear_service_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def test_health_reports_configured_and_missing_services(client: TestClient) -> None:
+def test_health_reports_configured_and_missing_services(
+    client: TestClient, settings: Settings
+) -> None:
     response = client.get("/api/health")
 
     assert response.status_code == 200
     assert response.json() == {
         "status": "ok",
+        "model": settings.llm_model,
         "services": {
             "anthropic": "configured",
             "qdrant": "configured",

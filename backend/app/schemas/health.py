@@ -14,4 +14,5 @@ class ServicesStatus(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
+    model: str
     services: ServicesStatus

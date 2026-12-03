@@ -1,4 +1,5 @@
 import { NAV_ITEMS, type PageId } from '../../navigation'
+import { BackendStatus } from '../BackendStatus/BackendStatus'
 
 interface SidebarProps {
   activePage: PageId
@@ -25,6 +26,10 @@ export function Sidebar({ activePage, onNavigate }: SidebarProps) {
           </button>
         ))}
       </nav>
+
+      <footer className="mt-auto border-t-[1.5px] border-ink px-5 py-4">
+        <BackendStatus />
+      </footer>
     </aside>
   )
 }
