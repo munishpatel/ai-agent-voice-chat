@@ -11,7 +11,7 @@ from qdrant_client import AsyncQdrantClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.rag import Document, RetrievedDocument
+from app.rag import Document, RetrievedDocument, VectorStoreStatus
 
 
 @pytest.fixture
@@ -42,6 +42,11 @@ class FakeVectorStore:
 
     async def search(self, query: str, top_k: int) -> list[RetrievedDocument]:
         return self.documents[:top_k]
+
+    async def status(self) -> VectorStoreStatus:
+        return VectorStoreStatus(
+            reachable=True, collection_exists=True, points_count=len(self.documents)
+        )
 
 
 class FakeChatModel(BaseChatModel):

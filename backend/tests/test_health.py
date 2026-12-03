@@ -39,6 +39,28 @@ def test_health_reports_configured_and_missing_services(
             "langfuse": "missing",
             "elevenlabs": "missing",
         },
+        "qdrant": {"reachable": True, "collection_exists": True, "points_count": 0},
+    }
+
+
+def test_health_survives_qdrant_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(*_: object, **__: object) -> bool:
+        raise ConnectionError("qdrant is down")
+
+    monkeypatch.setattr(client.app.state.vector_store._client, "collection_exists", fail)
+
+    response = client.get("/api/health")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["services"]["qdrant"] == "configured"
+    assert body["qdrant"] == {
+        "reachable": False,
+        "collection_exists": None,
+        "points_count": None,
     }
 
 

@@ -21,6 +21,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             qdrant, settings.qdrant_collection, settings.embedding_model
         )
         await vector_store.ensure_collection()
+        await vector_store.ensure_payload_indexes()
 
         app.state.vector_store = vector_store
         app.state.orchestrator = LangGraphOrchestrator(

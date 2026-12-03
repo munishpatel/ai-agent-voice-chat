@@ -13,8 +13,9 @@ cp .env.example .env   # set ANTHROPIC_API_KEY, QDRANT_URL and QDRANT_API_KEY
 uv run uvicorn app.main:create_app --factory --reload   # http://localhost:8000/docs
 ```
 
-On startup the app creates the `QDRANT_COLLECTION` collection in your cluster if it
-doesn't exist. The first request that embeds text downloads the FastEmbed model
+On startup the app creates the `QDRANT_COLLECTION` collection and its payload indexes in
+your cluster if they don't exist. To inspect the collection without changing anything, run
+`uv run python scripts/check_qdrant.py`. The first request that embeds text downloads the FastEmbed model
 (~70 MB) once.
 
 Add knowledge-base articles, then chat:
