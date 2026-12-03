@@ -14,7 +14,7 @@
 
 - Backend (from backend/): `uv run uvicorn app.main:create_app --factory --reload`,
   `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .`, `uv add <pkg>`.
-- Frontend (from frontend/): `npm run dev`, `npx tsc --noEmit`, `npx oxlint`.
+- Frontend (from frontend/): `npm run dev`, `npx tsc -b`, `npx oxlint`.
 
 ## Layout and conventions
 
@@ -34,7 +34,7 @@
   VITE_API_BASE_URL for the backend URL. Reuse the existing ChatInput and Sidebar.
 - Tests: pytest with external APIs mocked. Tests never call paid APIs and never touch the
   cloud Qdrant (use the in-memory Qdrant and fake LLM fixtures in tests/conftest.py).
-- Finish every task by running pytest, ruff (check and format --check), tsc --noEmit and
+- Finish every task by running pytest, ruff (check and format --check), tsc -b and
   oxlint, then list changed files and how I can verify it by hand.
 - Check the docs of the installed version before using a library API (LangGraph,
   langchain-anthropic, Langfuse, ElevenLabs, qdrant-client change often).
