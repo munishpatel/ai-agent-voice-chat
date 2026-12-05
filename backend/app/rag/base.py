@@ -2,8 +2,9 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
-# Stored as the Qdrant payload, so values must be flat JSON (no nested objects).
-MetadataValue = str | int | float | bool | list[str]
+# Stored as the Qdrant payload, so values must be flat JSON: scalars or lists of scalars.
+MetadataScalar = str | int | float | bool
+MetadataValue = MetadataScalar | list[MetadataScalar]
 Metadata = dict[str, MetadataValue]
 
 

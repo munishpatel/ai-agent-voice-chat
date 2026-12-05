@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -98,6 +100,29 @@ def test_ingest_then_search_documents(client: TestClient) -> None:
     assert [doc.id for doc in results] == ["refunds"]
 
 
+def test_ingest_stores_scalar_and_list_metadata_unchanged(client: TestClient) -> None:
+    metadata = {
+        "category": "billing",
+        "version": "3.2",
+        "chunk_index": 1,
+        "weight": 0.5,
+        "public": True,
+        "tiers": ["pro", "business"],
+        "no_tiers": [],
+        "mixed": ["1", 1, 0.5, True],
+    }
+
+    response = client.post(
+        "/api/documents",
+        json={"documents": [{"id": "refunds", "content": "Text", "metadata": metadata}]},
+    )
+
+    assert response.status_code == 201
+    [stored] = client.portal.call(client.app.state.vector_store.search, "Text", 1)
+    # Compared as JSON because 1 == True in Python.
+    assert json.dumps(stored.metadata) == json.dumps(metadata)
+
+
 @pytest.mark.parametrize(
     "documents",
     [
@@ -105,9 +130,23 @@ def test_ingest_then_search_documents(client: TestClient) -> None:
         [{"id": "refunds", "content": "   "}],
         [{"id": "refunds", "content": "x" * 20_001}],
         [{"id": "refunds", "content": "Text", "metadata": {"nested": {"a": 1}}}],
+        [{"id": "refunds", "content": "Text", "metadata": {"nested": [{"a": 1}]}}],
+        [{"id": "refunds", "content": "Text", "metadata": {"nested": [["a"]]}}],
+        [{"id": "refunds", "content": "Text", "metadata": {"empty": None}}],
+        [{"id": str(i), "content": "Text"} for i in range(101)],
         [{"id": "refunds", "content": "One"}, {"id": "refunds", "content": "Two"}],
     ],
-    ids=["blank-id", "blank-content", "content-too-long", "nested-metadata", "duplicate-ids"],
+    ids=[
+        "blank-id",
+        "blank-content",
+        "content-too-long",
+        "dict-metadata",
+        "list-of-dicts-metadata",
+        "list-of-lists-metadata",
+        "null-metadata",
+        "too-many-documents",
+        "duplicate-ids",
+    ],
 )
 def test_ingest_rejects_invalid_documents(client: TestClient, documents: list[dict]) -> None:
     response = client.post("/api/documents", json={"documents": documents})
