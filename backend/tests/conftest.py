@@ -11,7 +11,7 @@ from qdrant_client import AsyncQdrantClient
 
 from app.core.config import Settings
 from app.main import create_app
-from app.rag import Document, RetrievedDocument, VectorStoreStatus
+from app.rag import Document, RetrievedDocument, SearchFilter, VectorStoreStatus
 
 
 @pytest.fixture
@@ -40,8 +40,15 @@ class FakeVectorStore:
     async def add(self, documents: list[Document]) -> None:
         pass
 
-    async def search(self, query: str, top_k: int) -> list[RetrievedDocument]:
-        return self.documents[:top_k]
+    async def search(
+        self, query: str, top_k: int, metadata_filter: SearchFilter | None = None
+    ) -> list[RetrievedDocument]:
+        documents = self.documents
+        if metadata_filter and metadata_filter.category is not None:
+            documents = [d for d in documents if d.category == metadata_filter.category]
+        if metadata_filter and metadata_filter.tier is not None:
+            documents = [d for d in documents if metadata_filter.tier in d.tiers]
+        return documents[:top_k]
 
     async def status(self) -> VectorStoreStatus:
         return VectorStoreStatus(

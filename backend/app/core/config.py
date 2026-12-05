@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     app_name: str = "Support System API"
     api_prefix: str = "/api"
     cors_origins: list[str] = ["http://localhost:5173"]
+    debug: bool = False
 
     # LLM
     anthropic_api_key: SecretStr | None = None

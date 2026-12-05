@@ -32,6 +32,14 @@ def test_default_llm_model(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.llm_model == "claude-haiku-5-5"
 
 
+def test_debug_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEBUG", raising=False)
+
+    settings = Settings(_env_file=None, qdrant_url="http://qdrant.test", qdrant_api_key="k")
+
+    assert settings.debug is False
+
+
 def test_langfuse_and_elevenlabs_settings_load_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")

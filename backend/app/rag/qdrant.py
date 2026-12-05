@@ -5,7 +5,7 @@ from uuid import NAMESPACE_URL, uuid5
 from qdrant_client import AsyncQdrantClient, models
 
 from app.core.config import Settings
-from app.rag.base import Document, RetrievedDocument, VectorStoreStatus
+from app.rag.base import Document, RetrievedDocument, SearchFilter, VectorStoreStatus
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,19 @@ def build_qdrant_client(settings: Settings) -> AsyncQdrantClient:
 def _point_id(document_id: str) -> str:
     """Qdrant point IDs must be UUIDs or integers, so derive a stable UUID."""
     return str(uuid5(NAMESPACE_URL, document_id))
+
+
+def _to_qdrant_filter(metadata_filter: SearchFilter | None) -> models.Filter | None:
+    if metadata_filter is None:
+        return None
+
+    # On a list field such as `tiers`, MatchValue matches if any element equals the value.
+    conditions = [
+        models.FieldCondition(key=f"metadata.{key}", match=models.MatchValue(value=value))
+        for key, value in (("category", metadata_filter.category), ("tiers", metadata_filter.tier))
+        if value is not None
+    ]
+    return models.Filter(must=conditions) if conditions else None
 
 
 class QdrantVectorStore:
@@ -68,10 +81,13 @@ class QdrantVectorStore:
         ]
         await self._client.upsert(collection_name=self._collection, points=points)
 
-    async def search(self, query: str, top_k: int) -> list[RetrievedDocument]:
+    async def search(
+        self, query: str, top_k: int, metadata_filter: SearchFilter | None = None
+    ) -> list[RetrievedDocument]:
         response = await self._client.query_points(
             collection_name=self._collection,
             query=self._embed(query),
+            query_filter=_to_qdrant_filter(metadata_filter),
             limit=top_k,
             with_payload=True,
         )

@@ -7,8 +7,9 @@ from fastapi.responses import JSONResponse
 
 from app.agent import AgentError, LangGraphOrchestrator, build_chat_model
 from app.api.router import api_router
+from app.api.routes import debug
 from app.core.config import Settings, get_settings
-from app.rag import QdrantVectorStore, build_qdrant_client
+from app.rag import QdrantVectorStore, Retriever, build_qdrant_client
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await vector_store.ensure_payload_indexes()
 
         app.state.vector_store = vector_store
+        app.state.retriever = Retriever(vector_store, default_k=settings.retrieval_top_k)
         app.state.orchestrator = LangGraphOrchestrator(
             vector_store, build_chat_model(settings), top_k=settings.retrieval_top_k
         )
@@ -40,6 +42,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(api_router, prefix=settings.api_prefix)
+    if settings.debug:
+        app.include_router(debug.router, prefix=settings.api_prefix)
 
     @app.exception_handler(AgentError)
     async def handle_agent_error(_: Request, exc: AgentError) -> JSONResponse:
