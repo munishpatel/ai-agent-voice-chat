@@ -9,7 +9,7 @@ from app.agent import AgentError, LangGraphOrchestrator, build_chat_model
 from app.api.router import api_router
 from app.api.routes import debug
 from app.core.config import Settings, get_settings
-from app.rag import QdrantVectorStore, Retriever, build_qdrant_client
+from app.rag import ConfidenceGate, QdrantVectorStore, Retriever, build_qdrant_client
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -27,7 +27,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.vector_store = vector_store
         app.state.retriever = Retriever(vector_store, default_k=settings.retrieval_top_k)
         app.state.orchestrator = LangGraphOrchestrator(
-            vector_store, build_chat_model(settings), top_k=settings.retrieval_top_k
+            app.state.retriever,
+            ConfidenceGate.from_settings(settings),
+            build_chat_model(settings),
         )
         yield
 

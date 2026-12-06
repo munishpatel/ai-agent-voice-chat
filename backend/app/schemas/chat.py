@@ -15,6 +15,8 @@ class Source(BaseModel):
     """A knowledge-base article the reply was grounded on."""
 
     id: str
+    doc_id: str | None
+    section: str | None
     content: str
     score: float
     metadata: Metadata
