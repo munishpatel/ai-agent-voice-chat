@@ -1,32 +1,37 @@
-from typing import Any
+from typing import Any, Literal
 
 import anthropic
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import RunnableConfig
 
 from app.agent.base import AgentError, AgentResult, AgentStep
-from app.agent.prompts import REFUSAL_REPLY, SYSTEM_PROMPT, build_user_turn
-from app.rag import RetrievedDocument, VectorStore
+from app.agent.prompts import FALLBACK_REPLY, REFUSAL_REPLY, SYSTEM_PROMPT, build_user_turn
+from app.rag import ConfidenceGate, RetrievedDocument, Retriever
 
 
 class AgentState(MessagesState, total=False):
     # `messages` (from MessagesState) holds the conversation, persisted per conversation.
     question: str
     sources: list[dict[str, Any]]
+    decision: Literal["answer", "low_confidence"]
     reply: str
 
 
 class LangGraphOrchestrator:
-    """Multi-step support agent built as a LangGraph graph: retrieve -> generate."""
+    """Support agent built as a LangGraph graph.
 
-    def __init__(self, vector_store: VectorStore, llm: BaseChatModel, top_k: int) -> None:
-        self._vector_store = vector_store
+    retrieve -> gate -> generate, or retrieve -> gate -> fallback when retrieval is low
+    confidence. The fallback replies with a fixed message and never calls the LLM.
+    """
+
+    def __init__(self, retriever: Retriever, gate: ConfidenceGate, llm: BaseChatModel) -> None:
+        self._retriever = retriever
+        self._gate = gate
         self._llm = llm
-        self._top_k = top_k
         self._graph = self._build_graph()
 
     async def run(self, message: str, conversation_id: str) -> AgentResult:
@@ -49,15 +54,23 @@ class LangGraphOrchestrator:
     def _build_graph(self):
         graph = StateGraph(AgentState)
         graph.add_node("retrieve", self._retrieve)
+        graph.add_node("gate", self._assess)
         graph.add_node("generate", self._generate)
+        graph.add_node("fallback", self._fallback)
         graph.add_edge(START, "retrieve")
-        graph.add_edge("retrieve", "generate")
+        graph.add_edge("retrieve", "gate")
+        graph.add_conditional_edges(
+            "gate",
+            lambda state: state["decision"],
+            {"answer": "generate", "low_confidence": "fallback"},
+        )
         graph.add_edge("generate", END)
+        graph.add_edge("fallback", END)
         return graph.compile(checkpointer=InMemorySaver())
 
     async def _retrieve(self, state: AgentState) -> AgentState:
         question = state["question"]
-        sources = await self._vector_store.search(question, self._top_k)
+        sources = await self._retriever.retrieve(question)
 
         get_stream_writer()(
             {
@@ -69,6 +82,18 @@ class LangGraphOrchestrator:
             "sources": [source.model_dump() for source in sources],
             "messages": [HumanMessage(build_user_turn(question, sources))],
         }
+
+    async def _assess(self, state: AgentState) -> AgentState:
+        result = self._gate.assess([RetrievedDocument(**s) for s in state["sources"]])
+
+        get_stream_writer()({"name": "gate", "detail": result.model_dump()})
+        return {"decision": result.decision}
+
+    async def _fallback(self, state: AgentState) -> AgentState:
+        get_stream_writer()({"name": "fallback", "detail": {}})
+        # The reply isn't grounded on the retrieved chunks, so none are returned as sources.
+        # It is kept in the history so the next turn sees what the customer was told.
+        return {"reply": FALLBACK_REPLY, "sources": [], "messages": [AIMessage(FALLBACK_REPLY)]}
 
     async def _generate(self, state: AgentState) -> AgentState:
         try:

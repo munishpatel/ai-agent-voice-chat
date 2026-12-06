@@ -2,10 +2,15 @@ import json
 
 import pytest
 from fastapi.testclient import TestClient
+from qdrant_client import AsyncQdrantClient
 
 from app.agent import AgentError, AgentResult, AgentStep
+from app.agent.prompts import FALLBACK_REPLY
 from app.api.deps import get_orchestrator
+from app.core.config import Settings
+from app.main import create_app
 from app.rag import RetrievedDocument
+from tests.conftest import FakeChatModel
 
 REFUND_ARTICLE = RetrievedDocument(
     id="refunds", content="Refunds take 5 days.", metadata={"category": "billing"}, score=0.9
@@ -42,6 +47,8 @@ def test_chat_returns_agent_reply(client: TestClient) -> None:
     assert body["sources"] == [
         {
             "id": "refunds",
+            "doc_id": None,
+            "section": None,
             "content": "Refunds take 5 days.",
             "score": 0.9,
             "metadata": {"category": "billing"},
@@ -152,3 +159,23 @@ def test_ingest_rejects_invalid_documents(client: TestClient, documents: list[di
     response = client.post("/api/documents", json={"documents": documents})
 
     assert response.status_code == 422
+
+
+def test_chat_low_confidence_fallback_end_to_end(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Real graph and an empty in-memory Qdrant: nothing is retrieved, so the gate falls back.
+    llm = FakeChatModel(responses=[])
+    monkeypatch.setattr("app.main.build_qdrant_client", lambda _: AsyncQdrantClient(":memory:"))
+    monkeypatch.setattr("app.main.build_chat_model", lambda _: llm)
+
+    with TestClient(create_app(settings)) as client:
+        response = client.post("/api/chat", json={"message": "Is the Business plan HIPAA ready?"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply"] == FALLBACK_REPLY
+    assert body["sources"] == []
+    assert [step["name"] for step in body["steps"]] == ["retrieve", "gate", "fallback"]
+    assert body["steps"][1]["detail"]["decision"] == "low_confidence"
+    assert llm.requests == []
