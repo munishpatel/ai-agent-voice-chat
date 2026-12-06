@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # backend/.env, resolved from this file so it loads whatever directory the app starts from.
@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     qdrant_collection: str = "support_knowledge_base"
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     retrieval_top_k: int = 4
+    # Confidence gate (app/rag/gate.py). 0.0 disables each check until calibrated.
+    retrieval_min_score: float = 0.0
+    retrieval_min_margin: float = Field(default=0.0, ge=0.0)
+    retrieval_margin_band: float = Field(default=0.0, ge=0.0)
 
     # Observability
     langfuse_secret_key: SecretStr | None = None
