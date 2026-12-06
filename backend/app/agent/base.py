@@ -1,7 +1,9 @@
+from collections.abc import AsyncGenerator
 from typing import Any, Protocol
 
 from pydantic import BaseModel, Field
 
+from app.agent.events import AgentEvent
 from app.rag import RetrievedDocument
 
 
@@ -31,3 +33,11 @@ class Orchestrator(Protocol):
     """Interface every agent implementation must satisfy."""
 
     async def run(self, message: str, conversation_id: str) -> AgentResult: ...
+
+    def stream(self, message: str, conversation_id: str) -> AsyncGenerator[AgentEvent]:
+        """Run one turn, yielding events as they happen.
+
+        Yields `conversation` first. Ends with `done`, or with `error` if the turn fails:
+        it never raises. Closing the iterator stops the turn, including the LLM call.
+        """
+        ...
