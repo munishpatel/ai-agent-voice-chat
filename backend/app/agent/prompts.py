@@ -54,3 +54,20 @@ def build_user_turn(question: str, sources: list[RetrievedDocument]) -> str:
         for source in sources
     )
     return f"<policy_excerpts>\n{excerpts}\n</policy_excerpts>\n\n{question}"
+
+
+REWRITE_PROMPT = """\
+Rewrite the user's latest message as one standalone support question that makes sense \
+without the conversation. Resolve references like 'that', 'it', 'and for monthly plans?'. \
+If the message is already standalone, return it unchanged. Do not answer it. Do not add \
+facts, names or numbers that are not in the conversation. Output only the question."""
+
+
+def build_rewrite_input(turns: list[tuple[str, str]], message: str) -> str:
+    """The recent conversation, as (role, text) pairs, followed by the latest message."""
+    speaker = {"user": "user", "assistant": "agent"}
+    conversation = "\n".join(f"<{speaker[role]}>{text}</{speaker[role]}>" for role, text in turns)
+    return (
+        f"<conversation>\n{conversation}\n</conversation>\n\n"
+        f"<latest_message>{message}</latest_message>"
+    )

@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -20,6 +20,20 @@ class AgentResult(BaseModel):
     steps: list[AgentStep] = Field(default_factory=list)
 
 
+class Citation(BaseModel):
+    doc_id: str | None
+    section: str | None
+    score: float
+
+
+class ConversationMessage(BaseModel):
+    """One message of a conversation as the user saw it (for restoring the chat)."""
+
+    role: Literal["user", "assistant"]
+    text: str
+    citations: list[Citation] = Field(default_factory=list)
+
+
 class AgentError(Exception):
     """Raised when the agent cannot produce a reply."""
 
@@ -33,6 +47,10 @@ class Orchestrator(Protocol):
     """Interface every agent implementation must satisfy."""
 
     async def run(self, message: str, conversation_id: str) -> AgentResult: ...
+
+    async def history(self, conversation_id: str) -> list[ConversationMessage]:
+        """The conversation so far, oldest first. Empty for an unknown id."""
+        ...
 
     def stream(self, message: str, conversation_id: str) -> AsyncGenerator[AgentEvent]:
         """Run one turn, yielding events as they happen.

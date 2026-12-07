@@ -1,8 +1,9 @@
 import asyncio
 import logging
+import operator
 import re
 from collections.abc import AsyncGenerator
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import anthropic
@@ -14,7 +15,7 @@ from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.types import RunnableConfig
 
-from app.agent.base import AgentError, AgentResult, AgentStep
+from app.agent.base import AgentError, AgentResult, AgentStep, ConversationMessage
 from app.agent.events import (
     AgentEvent,
     CitationEvent,
@@ -24,22 +25,41 @@ from app.agent.events import (
     StepEvent,
     TokenEvent,
 )
-from app.agent.prompts import FALLBACK_REPLY, REFUSAL_REPLY, SYSTEM_PROMPT, build_user_turn
+from app.agent.prompts import (
+    FALLBACK_REPLY,
+    REFUSAL_REPLY,
+    REWRITE_PROMPT,
+    SYSTEM_PROMPT,
+    build_rewrite_input,
+    build_user_turn,
+)
 from app.rag import ConfidenceGate, RetrievedDocument, Retriever
 
 logger = logging.getLogger(__name__)
 
 
 class AgentState(MessagesState, total=False):
-    # `messages` (from MessagesState) holds the conversation, persisted per conversation.
+    # `messages` (from MessagesState) is the conversation as the model sees it: each user
+    # turn includes the policy excerpts retrieved for it.
+    # `transcript` is the conversation as the user saw it (ConversationMessage dicts), for
+    # restoring the chat. Each node appends to it.
+    transcript: Annotated[list[dict[str, Any]], operator.add]
     question: str
+    # The question used for retrieval and the confidence gate: the customer's message,
+    # rewritten into a standalone question on follow-ups (node rewrite_query).
+    rewritten_query: str
     sources: list[dict[str, Any]]
     decision: Literal["answer", "low_confidence"]
     reply: str
 
 
-def _step(name: str, status: str, detail: dict[str, Any] | None = None) -> None:
-    get_stream_writer()({"kind": "step", "name": name, "status": status, "detail": detail})
+def _step(
+    name: str, status: str, detail: dict[str, Any] | None = None, label: str | None = None
+) -> None:
+    """Report a step. `label` is the text shown to the user (defaults to `name`)."""
+    get_stream_writer()(
+        {"kind": "step", "name": name, "label": label, "status": status, "detail": detail}
+    )
 
 
 def _tokens(text: str) -> None:
@@ -68,20 +88,58 @@ def _without_empty_text(message: AIMessage) -> AIMessage:
     return message.model_copy(update={"content": content})
 
 
+def _last_turns(messages: list[BaseMessage], turns: int) -> list[BaseMessage]:
+    """The last `turns` turns (the current one included); a turn starts at a user message."""
+    starts = [i for i, message in enumerate(messages) if isinstance(message, HumanMessage)]
+    return messages[starts[-turns] :] if len(starts) > turns else messages
+
+
+# Conversation turns the rewrite step sees, besides the new message.
+REWRITE_CONTEXT_TURNS = 4
+REWRITE_STEP_LABEL = "Understanding your question"
+
+
+def _recent_turns(transcript: list[dict[str, Any]], turns: int) -> list[tuple[str, str]]:
+    """(role, text) of the last `turns` turns; a turn starts at a user message."""
+    starts = [i for i, entry in enumerate(transcript) if entry["role"] == "user"]
+    recent = transcript[starts[-turns] :] if len(starts) > turns else transcript
+    return [(entry["role"], entry["text"]) for entry in recent]
+
+
+def _said(role: str, text: str, citations: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return ConversationMessage(role=role, text=text, citations=citations or []).model_dump()
+
+
 class LangGraphOrchestrator:
     """Support agent built as a LangGraph graph.
 
-    retrieve -> gate -> generate, or retrieve -> gate -> fallback when retrieval is low
-    confidence. The fallback replies with a fixed message and never calls the LLM.
+    rewrite_query -> retrieve -> gate -> generate, or ... -> gate -> fallback when retrieval
+    is low confidence. The fallback replies with a fixed message and never calls the LLM.
+
+    rewrite_query turns a follow-up ("and for monthly plans?") into a standalone question
+    for retrieval and the gate; the answer step still gets the customer's own words. It
+    reads only the graph state, so every channel (HTTP, SSE, voice) goes through it.
 
     Nodes report progress through LangGraph's custom stream ({"kind": "step" | "citation" |
     "token", ...}); run() keeps the finished steps, stream() turns everything into events.
     """
 
-    def __init__(self, retriever: Retriever, gate: ConfidenceGate, llm: BaseChatModel) -> None:
+    def __init__(
+        self,
+        retriever: Retriever,
+        gate: ConfidenceGate,
+        llm: BaseChatModel,
+        history_turns: int = 10,
+        rewriter: BaseChatModel | None = None,
+        rewrite_timeout: float = 3.0,
+    ) -> None:
         self._retriever = retriever
         self._gate = gate
         self._llm = llm
+        self._history_turns = history_turns
+        # Without a rewriter, retrieval always uses the customer's message as is.
+        self._rewriter = rewriter
+        self._rewrite_timeout = rewrite_timeout
         self._graph = self._build_graph()
 
     async def run(self, message: str, conversation_id: str) -> AgentResult:
@@ -101,6 +159,10 @@ class LangGraphOrchestrator:
             sources=[RetrievedDocument(**source) for source in state["sources"]],
             steps=steps,
         )
+
+    async def history(self, conversation_id: str) -> list[ConversationMessage]:
+        state = await self._graph.aget_state(self._config(conversation_id))
+        return [ConversationMessage(**entry) for entry in state.values.get("transcript", [])]
 
     async def stream(self, message: str, conversation_id: str) -> AsyncGenerator[AgentEvent]:
         yield ConversationEvent(conversation_id=conversation_id)
@@ -163,7 +225,12 @@ class LangGraphOrchestrator:
         kind = payload["kind"]
         if kind == "step":
             name = payload["name"]
-            return StepEvent(id=name, name=name, status=payload["status"], detail=payload["detail"])
+            return StepEvent(
+                id=name,
+                name=payload["label"] or name,
+                status=payload["status"],
+                detail=payload["detail"],
+            )
         if kind == "citation":
             return CitationEvent(**payload["citation"])
         if kind == "token":
@@ -176,11 +243,13 @@ class LangGraphOrchestrator:
 
     def _build_graph(self):
         graph = StateGraph(AgentState)
+        graph.add_node("rewrite_query", self._rewrite_query)
         graph.add_node("retrieve", self._retrieve)
         graph.add_node("gate", self._assess)
         graph.add_node("generate", self._generate)
         graph.add_node("fallback", self._fallback)
-        graph.add_edge(START, "retrieve")
+        graph.add_edge(START, "rewrite_query")
+        graph.add_edge("rewrite_query", "retrieve")
         graph.add_edge("retrieve", "gate")
         graph.add_conditional_edges(
             "gate",
@@ -189,17 +258,69 @@ class LangGraphOrchestrator:
         )
         graph.add_edge("generate", END)
         graph.add_edge("fallback", END)
+        # Conversations live in this in-memory saver, keyed by thread_id = conversation_id.
+        # It is per process: history is lost when the server restarts, and it only works
+        # with a single instance (another replica wouldn't see it). Use a persistent,
+        # shared checkpointer (e.g. Postgres) to change either.
         return graph.compile(checkpointer=InMemorySaver())
+
+    async def _rewrite_query(self, state: AgentState) -> AgentState:
+        question = state["question"]
+        # The transcript holds earlier turns only: this turn is added by retrieve.
+        earlier = state.get("transcript", [])
+        if self._rewriter is None or not any(entry["role"] == "user" for entry in earlier):
+            return {"rewritten_query": question}  # first turn: nothing to resolve
+
+        _step("rewrite_query", "running", label=REWRITE_STEP_LABEL)
+        rewritten, fallback = await self._rewrite(
+            self._rewriter, _recent_turns(earlier, REWRITE_CONTEXT_TURNS), question
+        )
+        detail: dict[str, Any] = {"rewritten_query": rewritten, "changed": rewritten != question}
+        if fallback:
+            detail["fallback"] = fallback
+        _step("rewrite_query", "done", detail, label=REWRITE_STEP_LABEL)
+        return {"rewritten_query": rewritten}
+
+    async def _rewrite(
+        self, rewriter: BaseChatModel, turns: list[tuple[str, str]], question: str
+    ) -> tuple[str, str | None]:
+        """The standalone question, and why the original was kept instead (None if it wasn't).
+
+        Never raises (cancellation aside): on any failure retrieval uses `question` as is.
+        """
+        messages = [
+            SystemMessage(REWRITE_PROMPT),
+            HumanMessage(build_rewrite_input(turns, question)),
+        ]
+        try:
+            async with asyncio.timeout(self._rewrite_timeout):
+                response = await rewriter.ainvoke(messages)
+        except TimeoutError:
+            logger.warning("Query rewrite timed out after %ss", self._rewrite_timeout)
+            return question, "timeout"
+        except Exception as exc:
+            logger.warning("Query rewrite failed (%s): %s", type(exc).__name__, exc)
+            return question, "error"
+
+        rewritten = response.text.strip()
+        stop_reason = response.response_metadata.get("stop_reason", "end_turn")
+        if not rewritten or stop_reason != "end_turn":
+            # Empty, cut off at max_tokens, or a refusal: not a usable question.
+            logger.warning("Query rewrite unusable (stop_reason=%s)", stop_reason)
+            return question, "unusable"
+        return rewritten, None
 
     async def _retrieve(self, state: AgentState) -> AgentState:
         question = state["question"]
+        query = state.get("rewritten_query") or question
         _step("retrieve", "running")
-        sources = await self._retriever.retrieve(question)
+        sources = await self._retriever.retrieve(query)
 
-        _step("retrieve", "done", {"query": question, "document_ids": [s.id for s in sources]})
+        _step("retrieve", "done", {"query": query, "document_ids": [s.id for s in sources]})
         return {
             "sources": [source.model_dump() for source in sources],
             "messages": [HumanMessage(build_user_turn(question, sources))],
+            "transcript": [_said("user", question)],
         }
 
     async def _assess(self, state: AgentState) -> AgentState:
@@ -219,10 +340,17 @@ class LangGraphOrchestrator:
         _step("fallback", "done", {})
         # The reply isn't grounded on the retrieved chunks, so none are returned as sources.
         # It is kept in the history so the next turn sees what the customer was told.
-        return {"reply": FALLBACK_REPLY, "sources": [], "messages": [AIMessage(FALLBACK_REPLY)]}
+        return {
+            "reply": FALLBACK_REPLY,
+            "sources": [],
+            "messages": [AIMessage(FALLBACK_REPLY)],
+            "transcript": [_said("assistant", FALLBACK_REPLY)],
+        }
 
     async def _generate(self, state: AgentState) -> AgentState:
-        messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT), *state["messages"]]
+        # Only the last turns go to the model; the full history stays in the state.
+        history = _last_turns(state["messages"], self._history_turns)
+        messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT), *history]
         try:
             response = await self._llm.ainvoke(messages)
         except (anthropic.RateLimitError, anthropic.APIConnectionError) as exc:
@@ -249,8 +377,16 @@ class LangGraphOrchestrator:
 
         if stop_reason == "refusal":
             _tokens(REFUSAL_REPLY)
-            return {"reply": REFUSAL_REPLY}
+            return {"reply": REFUSAL_REPLY, "transcript": [_said("assistant", REFUSAL_REPLY)]}
 
+        citations = [
+            {"doc_id": s.doc_id, "section": s.section, "score": s.score}
+            for s in (RetrievedDocument(**source) for source in state["sources"])
+        ]
         # The full AIMessage (thinking blocks included) is kept so the next turn
         # replays the conversation exactly as Claude produced it.
-        return {"reply": response.text, "messages": [_without_empty_text(response)]}
+        return {
+            "reply": response.text,
+            "messages": [_without_empty_text(response)],
+            "transcript": [_said("assistant", response.text, citations)],
+        }
