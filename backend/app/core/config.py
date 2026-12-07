@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     llm_model: str = "claude-haiku-5-5"
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = "medium"
     llm_max_tokens: int = 16000
+    # Turns of conversation history sent to the model (the current one included).
+    history_max_turns: int = Field(default=10, ge=1)
+    # Query rewrite (graph node rewrite_query): give up after this many seconds and search
+    # with the customer's message as is.
+    query_rewrite_timeout_seconds: float = Field(default=3.0, gt=0)
 
     # RAG
     qdrant_url: str

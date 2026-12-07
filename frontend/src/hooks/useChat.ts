@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from '../lib/api'
-import { getConversationId } from '../lib/conversation'
+import {
+  fetchHistory,
+  getConversationId,
+  startNewConversation,
+  type HistoryMessage,
+} from '../lib/conversation'
 import { postSse, type ChatEventMap } from '../lib/sse'
 
 export type Citation = ChatEventMap['citation']
@@ -27,6 +32,14 @@ export interface Chat {
   isStreaming: boolean
   send: (text: string) => void
   abort: () => void
+  /** Stops any reply in progress and starts a new, empty conversation. */
+  startNew: () => void
+}
+
+function fromHistory(message: HistoryMessage): ChatMessage {
+  const id = crypto.randomUUID()
+  if (message.role === 'user') return { id, role: 'user', text: message.text }
+  return { id, role: 'assistant', text: message.text, citations: message.citations, status: 'done' }
 }
 
 /** Same section cited by several chunks: keep one chip, with the best score. */
@@ -39,12 +52,26 @@ function addCitation(citations: Citation[], citation: Citation): Citation[] {
 }
 
 export function useChat(): Chat {
+  const [conversationId, setConversationId] = useState(getConversationId)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const controllerRef = useRef<AbortController | null>(null)
 
   // Stop the stream (and the backend's LLM call) when the page unmounts.
   useEffect(() => () => controllerRef.current?.abort(), [])
+
+  // Restore the stored conversation. If the user already sent something, keep that view.
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchHistory(conversationId, controller.signal)
+      .then((history) =>
+        setMessages((current) => (current.length > 0 ? current : history.map(fromHistory))),
+      )
+      .catch(() => {
+        // Backend unreachable or aborted: start from an empty chat; the sidebar shows status.
+      })
+    return () => controller.abort()
+  }, [conversationId])
 
   const send = useCallback((text: string) => {
     if (controllerRef.current) return
@@ -69,7 +96,7 @@ export function useChat(): Chat {
       try {
         const events = postSse(
           '/api/chat/stream',
-          { message: text, conversation_id: getConversationId() },
+          { message: text, conversation_id: conversationId },
           controller.signal,
         )
         for await (const { event, data } of events) {
@@ -99,9 +126,15 @@ export function useChat(): Chat {
       }
     }
     void run()
-  }, [])
+  }, [conversationId])
 
   const abort = useCallback(() => controllerRef.current?.abort(), [])
 
-  return { messages, isStreaming, send, abort }
+  const startNew = useCallback(() => {
+    controllerRef.current?.abort()
+    setMessages([])
+    setConversationId(startNewConversation())
+  }, [])
+
+  return { messages, isStreaming, send, abort, startNew }
 }

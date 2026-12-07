@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.agent import AgentError, LangGraphOrchestrator, build_chat_model
+from app.agent import AgentError, LangGraphOrchestrator, build_chat_model, build_rewrite_model
 from app.api.router import api_router
 from app.api.routes import debug
 from app.core.config import Settings, get_settings
@@ -30,6 +30,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.retriever,
             ConfidenceGate.from_settings(settings),
             build_chat_model(settings),
+            history_turns=settings.history_max_turns,
+            rewriter=build_rewrite_model(settings),
+            rewrite_timeout=settings.query_rewrite_timeout_seconds,
         )
         yield
 
