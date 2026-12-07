@@ -49,6 +49,25 @@ def _tokens(text: str) -> None:
         writer({"kind": "token", "text": piece})
 
 
+def _without_empty_text(message: AIMessage) -> AIMessage:
+    """Drop empty text from a reply before it is kept in the history.
+
+    When a streamed reply is aggregated, LangChain merges Claude's empty message_start
+    chunk ("") into the content blocks. Sent back on the next turn, it becomes an empty
+    text block, which the API rejects with a 400. It was never part of Claude's reply, so
+    removing it doesn't edit the history; thinking blocks are kept untouched.
+    """
+    if not isinstance(message.content, list):
+        return message
+    content = [
+        block
+        for block in message.content
+        if block != ""
+        and not (isinstance(block, dict) and block.get("type") == "text" and not block.get("text"))
+    ]
+    return message.model_copy(update={"content": content})
+
+
 class LangGraphOrchestrator:
     """Support agent built as a LangGraph graph.
 
@@ -211,6 +230,8 @@ class LangGraphOrchestrator:
                 "The assistant is busy right now. Please try again shortly.", retryable=True
             ) from exc
         except anthropic.APIStatusError as exc:
+            # The API's error body says what was wrong; it never contains the API key.
+            logger.warning("Claude API error %s: %s", exc.status_code, exc.message)
             raise AgentError("The assistant couldn't process this request.") from exc
 
         stop_reason = response.response_metadata.get("stop_reason")
@@ -232,4 +253,4 @@ class LangGraphOrchestrator:
 
         # The full AIMessage (thinking blocks included) is kept so the next turn
         # replays the conversation exactly as Claude produced it.
-        return {"reply": response.text, "messages": [response]}
+        return {"reply": response.text, "messages": [_without_empty_text(response)]}

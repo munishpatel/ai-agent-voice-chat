@@ -11,10 +11,11 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
-from app.agent import LangGraphOrchestrator
+from app.agent import LangGraphOrchestrator, build_chat_model
 from app.agent.prompts import FALLBACK_REPLY
 from app.api.deps import get_orchestrator
 from app.api.routes.chat import sse_events
+from app.core.config import Settings
 from app.rag import ConfidenceGate, RetrievedDocument, Retriever
 from tests.conftest import FakeChatModel, FakeVectorStore, make_message
 
@@ -34,15 +35,18 @@ REPLY_PIECES = ["Refunds ", "take 5 ", "business days ", "[refund-policy > Proce
 
 
 class StreamingChatModel(FakeChatModel):
-    """Streams `pieces` as Claude does: thinking first, then text, then the stop reason."""
+    """Streams `pieces` as Claude does: an empty message start, thinking, text, stop reason."""
 
     pieces: list[str] = REPLY_PIECES
     streamed: int = 0
 
     async def _astream(self, messages: Any, *args: Any, **kwargs: Any) -> AsyncIterator[Any]:
         self.requests.append(list(messages))
+        yield ChatGenerationChunk(message=AIMessageChunk(content=""))  # message_start
         yield ChatGenerationChunk(
-            message=AIMessageChunk(content=[{"type": "thinking", "thinking": "", "index": 0}])
+            message=AIMessageChunk(
+                content=[{"type": "thinking", "thinking": "", "signature": "sig", "index": 0}]
+            )
         )
         for piece in self.pieces:
             self.streamed += 1
@@ -239,6 +243,25 @@ def test_closing_the_stream_stops_generation() -> None:
     asyncio.run(read_two_tokens())
 
     assert llm.streamed < 10
+
+
+def test_streamed_reply_is_replayed_without_empty_text(
+    client: TestClient, settings: Settings
+) -> None:
+    """Claude rejects an assistant turn with an empty text block (HTTP 400)."""
+    llm = StreamingChatModel(responses=[make_message("Monthly plans aren't refundable.")])
+    orchestrator = make_orchestrator(llm, [REFUND_ARTICLE])
+    stream_turn(client, orchestrator, conversation_id="c1")
+
+    response = client.post("/api/chat", json={"message": "And monthly?", "conversation_id": "c1"})
+
+    assert response.status_code == 200
+    # Format the replayed history exactly as ChatAnthropic would send it to Claude.
+    payload = build_chat_model(settings)._get_request_payload(llm.requests[1])
+    [assistant_turn] = [m for m in payload["messages"] if m["role"] == "assistant"]
+    assert [block["type"] for block in assistant_turn["content"]] == ["thinking", "text"]
+    assert all(block.get("text") != "" for block in assistant_turn["content"])
+    assert assistant_turn["content"][0]["signature"] == "sig"
 
 
 def test_stream_and_chat_share_the_conversation(client: TestClient) -> None:
