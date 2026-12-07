@@ -1,9 +1,12 @@
 import { useState, type FormEvent, type KeyboardEvent } from 'react'
-import { ChevronDownIcon, MicIcon, PlusIcon, WaveformIcon } from './icons'
+import { ChevronDownIcon, MicIcon, PlusIcon, StopIcon, WaveformIcon } from './icons'
 
 interface ChatInputProps {
   placeholder?: string
   onSubmit?: (message: string) => void
+  /** While true, sending is disabled and a Stop button calls `onStop`. */
+  isStreaming?: boolean
+  onStop?: () => void
 }
 
 const iconButtonBase =
@@ -14,12 +17,14 @@ const compactIconButton = `${iconButtonBase} w-6 rounded-lg`
 export function ChatInput({
   placeholder = 'How can I help you today?',
   onSubmit,
+  isStreaming = false,
+  onStop,
 }: ChatInputProps) {
   const [message, setMessage] = useState('')
 
   const submit = () => {
     const trimmed = message.trim()
-    if (!trimmed) return
+    if (!trimmed || isStreaming) return
     onSubmit?.(trimmed)
     setMessage('')
   }
@@ -70,9 +75,15 @@ export function ChatInput({
             </button>
           </div>
 
-          <button type="button" aria-label="Start voice mode" className={iconButton}>
-            <WaveformIcon />
-          </button>
+          {isStreaming ? (
+            <button type="button" aria-label="Stop" onClick={onStop} className={iconButton}>
+              <StopIcon />
+            </button>
+          ) : (
+            <button type="button" aria-label="Start voice mode" className={iconButton}>
+              <WaveformIcon />
+            </button>
+          )}
         </div>
       </div>
     </form>

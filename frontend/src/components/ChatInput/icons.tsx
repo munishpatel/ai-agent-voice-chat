@@ -44,3 +44,11 @@ export function WaveformIcon() {
     </svg>
   )
 }
+
+export function StopIcon() {
+  return (
+    <svg {...baseProps}>
+      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+    </svg>
+  )
+}
