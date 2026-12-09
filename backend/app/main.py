@@ -10,6 +10,7 @@ from app.api.router import api_router
 from app.api.routes import debug
 from app.core.config import Settings, get_settings
 from app.rag import ConfidenceGate, QdrantVectorStore, Retriever, build_qdrant_client
+from app.tools import TOOLS
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             history_turns=settings.history_max_turns,
             rewriter=build_rewrite_model(settings),
             rewrite_timeout=settings.query_rewrite_timeout_seconds,
+            tools=TOOLS,
         )
         yield
 
