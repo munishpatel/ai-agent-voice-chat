@@ -25,6 +25,22 @@ class StepEvent(AgentEvent):
     detail: dict[str, Any] | None = None
 
 
+class ToolStartEvent(AgentEvent):
+    event: ClassVar[str] = "tool_start"
+    id: str  # the tool call id; tool_end has the same one
+    name: str
+    args: dict[str, Any]
+
+
+class ToolEndEvent(AgentEvent):
+    event: ClassVar[str] = "tool_end"
+    id: str
+    name: str
+    ok: bool
+    summary: str
+    duration_ms: int
+
+
 class CitationEvent(AgentEvent):
     event: ClassVar[str] = "citation"
     doc_id: str | None

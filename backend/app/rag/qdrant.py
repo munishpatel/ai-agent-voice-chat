@@ -41,10 +41,17 @@ def _to_qdrant_filter(metadata_filter: SearchFilter | None) -> models.Filter | N
     return models.Filter(must=conditions) if conditions else None
 
 
+# Local FastEmbed model (384 dims). The collection was indexed with it: changing it means
+# recreating the collection and reloading the knowledge base.
+EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+
+
 class QdrantVectorStore:
     """Vector store backed by Qdrant, embedding text locally with FastEmbed."""
 
-    def __init__(self, client: AsyncQdrantClient, collection: str, embedding_model: str) -> None:
+    def __init__(
+        self, client: AsyncQdrantClient, collection: str, embedding_model: str = EMBEDDING_MODEL
+    ) -> None:
         self._client = client
         self._collection = collection
         self._embedding_model = embedding_model

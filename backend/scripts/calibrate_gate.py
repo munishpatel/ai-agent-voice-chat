@@ -6,8 +6,7 @@ nothing. Load the KB first (brightwave-kb/scripts/load_to_backend.py).
 
   uv run python scripts/calibrate_gate.py
 
-Pick a RETRIEVAL_MIN_SCORE between the answer_rag scores and the others. `gap` is top1 - top2,
-for RETRIEVAL_MIN_MARGIN.
+Pick a RETRIEVAL_MIN_SCORE between the answer_rag scores and the others. `gap` is top1 - top2.
 """
 
 import asyncio
@@ -31,7 +30,7 @@ async def main() -> int:
     settings = get_settings()
     client = build_qdrant_client(settings)
     try:
-        store = QdrantVectorStore(client, settings.qdrant_collection, settings.embedding_model)
+        store = QdrantVectorStore(client, settings.qdrant_collection)
         status = await store.status()
         if not status.points_count:
             print(f"No points in {settings.qdrant_collection!r} ({status}). Load the KB first.")

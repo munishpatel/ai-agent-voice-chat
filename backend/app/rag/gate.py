@@ -28,11 +28,7 @@ class ConfidenceGate:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
-        return cls(
-            settings.retrieval_min_score,
-            settings.retrieval_min_margin,
-            settings.retrieval_margin_band,
-        )
+        return cls(settings.retrieval_min_score)
 
     def assess(self, chunks: Sequence[RetrievedDocument]) -> GateResult:
         if not chunks:
