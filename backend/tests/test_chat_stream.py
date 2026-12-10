@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 
 from app.agent import LangGraphOrchestrator, build_chat_model
-from app.agent.prompts import FALLBACK_REPLY
+from app.agent.prompts import NO_EXCERPTS
 from app.api.deps import get_orchestrator
 from app.api.routes.chat import sse_events
 from app.core.config import Settings
@@ -144,24 +144,21 @@ def test_new_conversation_gets_an_id(client: TestClient) -> None:
     assert events[0][1]["conversation_id"]
 
 
-def test_low_confidence_streams_the_fallback_without_calling_the_llm(client: TestClient) -> None:
+def test_low_confidence_streams_the_agent_reply_without_citations(client: TestClient) -> None:
     llm = StreamingChatModel(responses=[])
     events = stream_turn(client, make_orchestrator(llm, [REFUND_ARTICLE], min_score=0.95))
 
+    # No citation events: the agent didn't get the low-confidence excerpts.
     assert labels(events) == [
         "conversation",
         "step:retrieve:running",
         "step:retrieve:done",
         "step:gate:done",
         "token",
-        "step:fallback:done",
+        "step:generate:done",
         "done",
     ]
-    assert "".join(payload["text"] for name, payload in events if name == "token") == (
-        FALLBACK_REPLY
-    )
-    assert len([name for name, _ in events if name == "token"]) > 1
-    assert llm.requests == []
+    assert llm.requests[0][-1].content == f"{NO_EXCERPTS}\n\nWhen is my refund?"
 
 
 @pytest.mark.parametrize(

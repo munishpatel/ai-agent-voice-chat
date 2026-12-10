@@ -67,16 +67,12 @@ def test_reasons_name_the_numbers() -> None:
     assert gate.assess(chunks(0.9)).reason == "top score 0.900 meets 0.500"
 
 
-def test_from_settings_reads_all_thresholds() -> None:
+def test_from_settings_reads_min_score() -> None:
     settings = Settings(
-        _env_file=None,
-        qdrant_url="http://qdrant.test",
-        qdrant_api_key="k",
-        retrieval_min_score=0.5,
-        retrieval_min_margin=0.02,
-        retrieval_margin_band=0.05,
+        _env_file=None, qdrant_url="http://qdrant.test", qdrant_api_key="k", retrieval_min_score=0.5
     )
 
-    assert ConfidenceGate.from_settings(settings).assess(chunks(0.52, 0.51)).decision == (
-        "low_confidence"
-    )
+    gate = ConfidenceGate.from_settings(settings)
+
+    assert gate.assess(chunks(0.49)).decision == "low_confidence"
+    assert gate.assess(chunks(0.5)).decision == "answer"

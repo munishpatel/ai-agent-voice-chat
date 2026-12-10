@@ -7,7 +7,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from app.agent import AgentError, LangGraphOrchestrator, build_chat_model
-from app.agent.prompts import FALLBACK_REPLY, REFUSAL_REPLY, SYSTEM_PROMPT
+from app.agent.prompts import NO_EXCERPTS, REFUSAL_REPLY, SYSTEM_PROMPT
 from app.core.config import Settings
 from app.rag import ConfidenceGate, RetrievedDocument, Retriever
 from tests.conftest import FakeChatModel, FakeVectorStore, make_message
@@ -67,23 +67,30 @@ def test_run_retrieves_then_generates() -> None:
     [([], 0.0, None), ([REFUND_ARTICLE], 0.95, 0.9)],
     ids=["no-chunks", "below-min-score"],
 )
-def test_low_confidence_falls_back_without_calling_the_llm(
+def test_low_confidence_still_calls_the_agent_without_the_excerpts(
     documents: list[RetrievedDocument], min_score: float, top_score: float | None
 ) -> None:
-    llm = FakeChatModel(responses=[])
+    llm = FakeChatModel(responses=[make_message("I don't have that information.")])
 
     result = asyncio.run(make_orchestrator(llm, documents, min_score).run("HIPAA?", "c1"))
 
-    assert llm.requests == []
-    assert result.reply == FALLBACK_REPLY
+    # The agent runs (it may greet, ask for details or call tools) but sees no excerpts.
+    [request] = llm.requests
+    assert request[-1].content == f"{NO_EXCERPTS}\n\nHIPAA?"
+    assert result.reply == "I don't have that information."
     assert result.sources == []
-    assert [step.name for step in result.steps] == ["retrieve", "gate", "fallback"]
+    assert [step.name for step in result.steps] == ["retrieve", "gate", "generate"]
     assert result.steps[1].detail["decision"] == "low_confidence"
     assert result.steps[1].detail["top_score"] == top_score
 
 
-def test_turn_after_a_fallback_sees_the_fallback_reply() -> None:
-    llm = FakeChatModel(responses=[make_message("Refunds take 5 business days.")])
+def test_turn_after_low_confidence_sees_that_turn_without_excerpts() -> None:
+    llm = FakeChatModel(
+        responses=[
+            make_message("I don't have that information."),
+            make_message("Refunds take 5 business days."),
+        ]
+    )
     orchestrator = make_orchestrator(llm, min_score=0.95)
 
     async def two_turns() -> None:
@@ -93,10 +100,11 @@ def test_turn_after_a_fallback_sees_the_fallback_reply() -> None:
 
     asyncio.run(two_turns())
 
-    [request] = llm.requests
-    history = request[1:]  # skip the system prompt
+    history = llm.requests[1][1:]  # the second turn's request, without the system prompt
     assert [type(m) for m in history] == [HumanMessage, AIMessage, HumanMessage]
-    assert history[1].content == FALLBACK_REPLY
+    assert history[0].content == f"{NO_EXCERPTS}\n\nIs it HIPAA compliant?"
+    assert history[1].text == "I don't have that information."
+    assert history[2].content.startswith("<policy_excerpts>\n<excerpt")
 
 
 def test_system_prompt_carries_the_domain_rules() -> None:

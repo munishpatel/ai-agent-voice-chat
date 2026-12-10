@@ -2,21 +2,29 @@ import asyncio
 import logging
 import operator
 import re
-from collections.abc import AsyncGenerator, Sequence
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from typing import Annotated, Any, Literal, TypedDict
 from uuid import uuid4
 
 import anthropic
 import anyio
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode
-from langgraph.types import RunnableConfig
+from langgraph.prebuilt.tool_node import ToolCallRequest
+from langgraph.types import Command, RunnableConfig
 
 from app.agent.base import AgentError, AgentResult, AgentStep, ConversationMessage
 from app.agent.events import (
@@ -27,9 +35,11 @@ from app.agent.events import (
     ErrorEvent,
     StepEvent,
     TokenEvent,
+    ToolEndEvent,
+    ToolStartEvent,
 )
+from app.agent.llm import REWRITE_TIMEOUT_SECONDS
 from app.agent.prompts import (
-    FALLBACK_REPLY,
     REFUSAL_REPLY,
     REWRITE_PROMPT,
     SYSTEM_PROMPT,
@@ -42,6 +52,10 @@ logger = logging.getLogger(__name__)
 
 
 Mode = Literal["chat", "voice"]
+
+# Turns of conversation history sent to the model, the current one included. The full
+# history stays in the state (for GET /api/conversations/{id}).
+HISTORY_MAX_TURNS = 10
 
 # Model calls per turn in the agent <-> tools loop. The last one may not call tools, so a
 # turn always ends with a reply (and no tool call is left without its result).
@@ -64,7 +78,8 @@ class AgentState(TypedDict, total=False):
     retrieved: list[dict[str, Any]]
     # The confidence gate's result for the current turn (GateResult dict).
     gate: dict[str, Any]
-    # Facts about the customer, for the whole conversation. Nothing sets them yet.
+    # Facts about the customer, for the whole conversation. The verify_identity tool sets
+    # verified_customer_id and failed_verifications; nothing sets the others yet.
     verified_customer_id: str | None  # default None: not verified
     tier: Tier | None  # default None: unknown
     failed_verifications: int  # default 0
@@ -116,14 +131,33 @@ def _without_empty_text(message: AIMessage) -> AIMessage:
     return message.model_copy(update={"content": content})
 
 
-def _agent_iterations(messages: list[BaseMessage]) -> int:
-    """Model calls made so far in the current turn (replies after the last user message)."""
-    count = 0
+def _turn_replies(messages: list[BaseMessage]) -> list[AIMessage]:
+    """The model's replies in the current turn (after the last user message), in order."""
+    replies: list[AIMessage] = []
     for message in reversed(messages):
         if isinstance(message, HumanMessage):
             break
-        count += isinstance(message, AIMessage)
-    return count
+        if isinstance(message, AIMessage):
+            replies.append(message)
+    return replies[::-1]
+
+
+def _agent_iterations(messages: list[BaseMessage]) -> int:
+    """Model calls made so far in the current turn."""
+    return len(_turn_replies(messages))
+
+
+# Between the texts of the model calls of one turn (e.g. "Let me check that." before a
+# tool call and the answer after it), in the stream and in the reply.
+REPLY_SEPARATOR = "\n\n"
+
+
+def _tool_result(result: ToolMessage | Command) -> ToolMessage | None:
+    """The ToolMessage a tool produced, directly or in its Command's update."""
+    if isinstance(result, ToolMessage):
+        return result
+    update = result.update if isinstance(result.update, dict) else {}
+    return next((m for m in update.get("messages", []) if isinstance(m, ToolMessage)), None)
 
 
 def _last_turns(messages: list[BaseMessage], turns: int) -> list[BaseMessage]:
@@ -151,10 +185,13 @@ def _said(role: str, text: str, citations: list[dict[str, Any]] | None = None) -
 class LangGraphOrchestrator:
     """Support agent built as a LangGraph graph.
 
-    rewrite_query -> retrieve -> confidence_gate -> agent, or ... -> confidence_gate ->
-    fallback when retrieval is low confidence. The fallback replies with a fixed message
-    and never calls the LLM. The agent loops through the tools node while the model calls
-    tools, at most MAX_AGENT_ITERATIONS model calls per turn.
+    rewrite_query -> retrieve -> confidence_gate -> agent. The agent loops through the
+    tools node while the model calls tools, at most MAX_AGENT_ITERATIONS model calls per
+    turn.
+
+    The confidence gate decides what the agent may answer from, not whether it runs: when
+    retrieval is low confidence the agent gets no policy excerpts (and no citations), so it
+    can't state policy facts, but it can still greet, ask for details and call tools.
 
     rewrite_query turns a follow-up ("and for monthly plans?") into a standalone question
     for retrieval and the gate; the answer step still gets the customer's own words. It
@@ -169,9 +206,9 @@ class LangGraphOrchestrator:
         retriever: Retriever,
         gate: ConfidenceGate,
         llm: BaseChatModel,
-        history_turns: int = 10,
+        history_turns: int = HISTORY_MAX_TURNS,
         rewriter: BaseChatModel | None = None,
-        rewrite_timeout: float = 3.0,
+        rewrite_timeout: float = REWRITE_TIMEOUT_SECONDS,
         tools: Sequence[BaseTool] = (),
     ) -> None:
         self._retriever = retriever
@@ -196,7 +233,7 @@ class LangGraphOrchestrator:
         ]
         state = (await self._graph.aget_state(config)).values
 
-        # A fallback reply isn't grounded on the retrieved chunks, so none are sources.
+        # On low confidence the agent never saw the retrieved chunks, so none are sources.
         grounded = state["gate"]["decision"] == "answer"
         return AgentResult(
             reply=state["reply"],
@@ -260,7 +297,7 @@ class LangGraphOrchestrator:
         if mode == "messages":
             chunk, metadata = payload
             # Only Claude's reply: the messages stream also replays messages that other
-            # nodes write to the state (the user turn, the fallback reply).
+            # nodes write to the state (the user turn).
             is_reply = metadata.get("langgraph_node") == "agent"
             if is_reply and isinstance(chunk, AIMessage) and chunk.text:
                 return TokenEvent(text=chunk.text)
@@ -275,6 +312,10 @@ class LangGraphOrchestrator:
                 status=payload["status"],
                 detail=payload["detail"],
             )
+        if kind == "tool_start":
+            return ToolStartEvent(**payload["event"])
+        if kind == "tool_end":
+            return ToolEndEvent(**payload["event"])
         if kind == "citation":
             return CitationEvent(**payload["citation"])
         if kind == "token":
@@ -297,19 +338,13 @@ class LangGraphOrchestrator:
         # Not named "gate": a node can't share its name with a state key.
         graph.add_node("confidence_gate", self._assess)
         graph.add_node("agent", self._agent)
-        graph.add_node("tools", ToolNode(self._tools))
-        graph.add_node("fallback", self._fallback)
+        graph.add_node("tools", ToolNode(self._tools, awrap_tool_call=self._run_tool))
         graph.add_edge(START, "rewrite_query")
         graph.add_edge("rewrite_query", "retrieve")
         graph.add_edge("retrieve", "confidence_gate")
-        graph.add_conditional_edges(
-            "confidence_gate",
-            lambda state: state["gate"]["decision"],
-            {"answer": "agent", "low_confidence": "fallback"},
-        )
+        graph.add_edge("confidence_gate", "agent")
         graph.add_conditional_edges("agent", self._after_agent, ["tools", END])
         graph.add_edge("tools", "agent")
-        graph.add_edge("fallback", END)
         # Conversations live in this in-memory saver, keyed by thread_id = conversation_id.
         # It is per process: history is lost when the server restarts, and it only works
         # with a single instance (another replica wouldn't see it). Use a persistent,
@@ -371,7 +406,6 @@ class LangGraphOrchestrator:
         _step("retrieve", "done", {"query": query, "document_ids": [s.id for s in sources]})
         return {
             "retrieved": [source.model_dump() for source in sources],
-            "messages": [HumanMessage(build_user_turn(question, sources))],
             "transcript": [_said("user", question)],
         }
 
@@ -380,21 +414,17 @@ class LangGraphOrchestrator:
         result = self._gate.assess(sources)
 
         _step("gate", "done", result.model_dump())
-        if result.decision == "answer":
+        grounded = result.decision == "answer"
+        if grounded:
             writer = get_stream_writer()
             for source in sources:
                 citation = {"doc_id": source.doc_id, "section": source.section}
                 writer({"kind": "citation", "citation": {**citation, "score": source.score}})
-        return {"gate": result.model_dump()}
-
-    async def _fallback(self, state: AgentState) -> AgentState:
-        _tokens(FALLBACK_REPLY)
-        _step("fallback", "done", {})
-        # Kept in the history so the next turn sees what the customer was told.
+        # Low confidence: the customer's message goes to the agent without the excerpts.
+        excerpts = sources if grounded else []
         return {
-            "reply": FALLBACK_REPLY,
-            "messages": [AIMessage(FALLBACK_REPLY)],
-            "transcript": [_said("assistant", FALLBACK_REPLY)],
+            "gate": result.model_dump(),
+            "messages": [HumanMessage(build_user_turn(state["question"], excerpts))],
         }
 
     def _after_agent(self, state: AgentState) -> str:
@@ -405,6 +435,31 @@ class LangGraphOrchestrator:
             return "tools"
         return END
 
+    @staticmethod
+    async def _run_tool(
+        request: ToolCallRequest,
+        execute: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
+    ) -> ToolMessage | Command:
+        """Run one tool call, reporting it as tool_start and tool_end events."""
+        call = request.tool_call
+        call_id, name = call["id"] or "", call["name"]
+        writer = get_stream_writer()
+        writer({"kind": "tool_start", "event": {"id": call_id, "name": name, "args": call["args"]}})
+        started = time.perf_counter()
+        ok, summary = False, "Failed"
+        try:
+            result = await execute(request)
+            message = _tool_result(result)
+            if message is not None:
+                ok = message.status != "error"
+                artifact = message.artifact if isinstance(message.artifact, dict) else {}
+                summary = str(artifact.get("summary") or message.text[:200])
+            return result
+        finally:
+            duration_ms = round((time.perf_counter() - started) * 1000)
+            end = {"id": call_id, "name": name, "ok": ok, "summary": summary}
+            writer({"kind": "tool_end", "event": {**end, "duration_ms": duration_ms}})
+
     def _model_for(self, iteration: int) -> Any:
         """The chat model for this model call, with the tools bound if there are any."""
         if not self._tools:
@@ -413,13 +468,19 @@ class LangGraphOrchestrator:
             # Last call of the turn: tools stay defined (the history may hold tool calls)
             # but the model must reply in text.
             return self._llm.bind_tools(self._tools, tool_choice={"type": "none"})
-        return self._llm.bind_tools(self._tools)
+        # One tool call at a time: tools update the conversation's state, and two calls in
+        # one step (e.g. two verify_identity attempts) would race on it.
+        return self._llm.bind_tools(self._tools, parallel_tool_calls=False)
 
     async def _agent(self, state: AgentState) -> AgentState:
         # Only the last turns go to the model; the full history stays in the state.
         history = _last_turns(state["messages"], self._history_turns)
         messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT), *history]
-        model = self._model_for(_agent_iterations(state["messages"]) + 1)
+        earlier = [reply.text for reply in _turn_replies(state["messages"]) if reply.text]
+        if earlier:
+            # This call's text continues what the customer already saw in this turn.
+            get_stream_writer()({"kind": "token", "text": REPLY_SEPARATOR})
+        model = self._model_for(len(_turn_replies(state["messages"])) + 1)
         try:
             response = await model.ainvoke(messages)
         except (anthropic.RateLimitError, anthropic.APIConnectionError) as exc:
@@ -452,14 +513,18 @@ class LangGraphOrchestrator:
             # The tools node runs them and the model is called again with their results.
             return {"messages": [_without_empty_text(response)]}
 
+        grounded = state["gate"]["decision"] == "answer"
         citations = [
             {"doc_id": s.doc_id, "section": s.section, "score": s.score}
             for s in (RetrievedDocument(**source) for source in state["retrieved"])
+            if grounded
         ]
+        # Everything the customer saw in this turn, e.g. "Let me check that." + the answer.
+        reply = REPLY_SEPARATOR.join([*earlier, response.text] if response.text else earlier)
         # The full AIMessage (thinking blocks included) is kept so the next turn
         # replays the conversation exactly as Claude produced it.
         return {
-            "reply": response.text,
+            "reply": reply,
             "messages": [_without_empty_text(response)],
-            "transcript": [_said("assistant", response.text, citations)],
+            "transcript": [_said("assistant", reply, citations)],
         }

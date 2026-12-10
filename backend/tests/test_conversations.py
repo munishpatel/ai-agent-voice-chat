@@ -4,7 +4,6 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agent import LangGraphOrchestrator
-from app.agent.prompts import FALLBACK_REPLY
 from app.api.deps import get_orchestrator
 from app.rag import ConfidenceGate, RetrievedDocument, Retriever
 from tests.conftest import FakeChatModel, FakeVectorStore, make_message
@@ -55,10 +54,15 @@ def test_second_turn_sees_the_first(client: TestClient) -> None:
 def test_history_endpoint_returns_the_conversation_as_the_user_saw_it(
     client: TestClient,
 ) -> None:
-    llm = FakeChatModel(responses=[make_message("Within 14 days [refund-policy > Refund window].")])
+    llm = FakeChatModel(
+        responses=[
+            make_message("Within 14 days [refund-policy > Refund window]."),
+            make_message("I don't have that information."),
+        ]
+    )
     orchestrator = use(client, llm)
     chat(client, "Can I get a refund on an annual plan?")
-    orchestrator._gate = ConfidenceGate(min_score=0.95)  # the next turn falls back
+    orchestrator._gate = ConfidenceGate(min_score=0.95)  # the next turn is low confidence
     chat(client, "Is it HIPAA compliant?")
 
     response = client.get("/api/conversations/c1")
@@ -72,7 +76,7 @@ def test_history_endpoint_returns_the_conversation_as_the_user_saw_it(
             "citations": [{"doc_id": "refund-policy", "section": "Refund window", "score": 0.9}],
         },
         {"role": "user", "text": "Is it HIPAA compliant?", "citations": []},
-        {"role": "assistant", "text": FALLBACK_REPLY, "citations": []},
+        {"role": "assistant", "text": "I don't have that information.", "citations": []},
     ]
 
 

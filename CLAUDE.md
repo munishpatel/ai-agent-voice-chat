@@ -26,7 +26,9 @@
   verification attempts) live in the LangGraph state and checkpointer (InMemorySaver).
 - Do ONE feature per task. No extra features, refactors or dependencies that weren't asked for.
 - Read the existing code before writing; extend it, don't duplicate modules.
-- Secrets only via backend/.env (pydantic-settings). Every new variable goes in
+- Secrets only via backend/.env (pydantic-settings). A setting is only for values that
+  differ per environment or that get tuned (secrets, service URLs, a few knobs); fixed
+  values are constants next to the code that uses them. Every setting goes in
   backend/.env.example with a comment. Never log secrets. Never commit .env files.
 - Backend: async everywhere, type hints, pydantic models for every request, response and
   event payload.

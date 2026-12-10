@@ -19,7 +19,7 @@ async def main() -> int:
     settings = get_settings()
     client = build_qdrant_client(settings)
     try:
-        store = QdrantVectorStore(client, settings.qdrant_collection, settings.embedding_model)
+        store = QdrantVectorStore(client, settings.qdrant_collection)
         status = await store.status()
     finally:
         await client.close()

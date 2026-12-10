@@ -10,7 +10,10 @@ from app.api.router import api_router
 from app.api.routes import debug
 from app.core.config import Settings, get_settings
 from app.rag import ConfidenceGate, QdrantVectorStore, Retriever, build_qdrant_client
-from app.tools import TOOLS
+from app.tools import CustomerData, build_tools
+
+APP_NAME = "Support System API"
+API_PREFIX = "/api"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -19,28 +22,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         qdrant = build_qdrant_client(settings)
-        vector_store = QdrantVectorStore(
-            qdrant, settings.qdrant_collection, settings.embedding_model
-        )
+        vector_store = QdrantVectorStore(qdrant, settings.qdrant_collection)
         await vector_store.ensure_collection()
         await vector_store.ensure_payload_indexes()
 
         app.state.vector_store = vector_store
         app.state.retriever = Retriever(vector_store, default_k=settings.retrieval_top_k)
+        customers = await CustomerData.load()
         app.state.orchestrator = LangGraphOrchestrator(
             app.state.retriever,
             ConfidenceGate.from_settings(settings),
             build_chat_model(settings),
-            history_turns=settings.history_max_turns,
             rewriter=build_rewrite_model(settings),
-            rewrite_timeout=settings.query_rewrite_timeout_seconds,
-            tools=TOOLS,
+            tools=build_tools(customers),
         )
         yield
 
         await qdrant.close()
 
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app = FastAPI(title=APP_NAME, lifespan=lifespan)
     app.state.settings = settings
     app.add_middleware(
         CORSMiddleware,
@@ -48,9 +48,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(api_router, prefix=settings.api_prefix)
+    app.include_router(api_router, prefix=API_PREFIX)
     if settings.debug:
-        app.include_router(debug.router, prefix=settings.api_prefix)
+        app.include_router(debug.router, prefix=API_PREFIX)
 
     @app.exception_handler(AgentError)
     async def handle_agent_error(_: Request, exc: AgentError) -> JSONResponse:

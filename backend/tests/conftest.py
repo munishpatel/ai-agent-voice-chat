@@ -71,6 +71,16 @@ class FakeChatModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=self.responses.pop(0))])
 
 
+class ToolCallingModel(FakeChatModel):
+    """FakeChatModel that accepts tools and records how they were bound."""
+
+    bindings: list[dict[str, Any]] = Field(default_factory=list)
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> "ToolCallingModel":
+        self.bindings.append({"tools": [tool.name for tool in tools], **kwargs})
+        return self
+
+
 def make_message(text: str = "", stop_reason: str = "end_turn") -> AIMessage:
     content: list[str | dict] = [{"type": "thinking", "thinking": "", "signature": "sig"}]
     if text:
