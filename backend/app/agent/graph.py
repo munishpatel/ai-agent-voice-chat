@@ -40,7 +40,6 @@ from app.agent.events import (
 )
 from app.agent.llm import REWRITE_TIMEOUT_SECONDS
 from app.agent.prompts import (
-    FALLBACK_REPLY,
     REFUSAL_REPLY,
     REWRITE_PROMPT,
     SYSTEM_PROMPT,
@@ -186,10 +185,13 @@ def _said(role: str, text: str, citations: list[dict[str, Any]] | None = None) -
 class LangGraphOrchestrator:
     """Support agent built as a LangGraph graph.
 
-    rewrite_query -> retrieve -> confidence_gate -> agent, or ... -> confidence_gate ->
-    fallback when retrieval is low confidence. The fallback replies with a fixed message
-    and never calls the LLM. The agent loops through the tools node while the model calls
-    tools, at most MAX_AGENT_ITERATIONS model calls per turn.
+    rewrite_query -> retrieve -> confidence_gate -> agent. The agent loops through the
+    tools node while the model calls tools, at most MAX_AGENT_ITERATIONS model calls per
+    turn.
+
+    The confidence gate decides what the agent may answer from, not whether it runs: when
+    retrieval is low confidence the agent gets no policy excerpts (and no citations), so it
+    can't state policy facts, but it can still greet, ask for details and call tools.
 
     rewrite_query turns a follow-up ("and for monthly plans?") into a standalone question
     for retrieval and the gate; the answer step still gets the customer's own words. It
@@ -231,7 +233,7 @@ class LangGraphOrchestrator:
         ]
         state = (await self._graph.aget_state(config)).values
 
-        # A fallback reply isn't grounded on the retrieved chunks, so none are sources.
+        # On low confidence the agent never saw the retrieved chunks, so none are sources.
         grounded = state["gate"]["decision"] == "answer"
         return AgentResult(
             reply=state["reply"],
@@ -295,7 +297,7 @@ class LangGraphOrchestrator:
         if mode == "messages":
             chunk, metadata = payload
             # Only Claude's reply: the messages stream also replays messages that other
-            # nodes write to the state (the user turn, the fallback reply).
+            # nodes write to the state (the user turn).
             is_reply = metadata.get("langgraph_node") == "agent"
             if is_reply and isinstance(chunk, AIMessage) and chunk.text:
                 return TokenEvent(text=chunk.text)
@@ -337,18 +339,12 @@ class LangGraphOrchestrator:
         graph.add_node("confidence_gate", self._assess)
         graph.add_node("agent", self._agent)
         graph.add_node("tools", ToolNode(self._tools, awrap_tool_call=self._run_tool))
-        graph.add_node("fallback", self._fallback)
         graph.add_edge(START, "rewrite_query")
         graph.add_edge("rewrite_query", "retrieve")
         graph.add_edge("retrieve", "confidence_gate")
-        graph.add_conditional_edges(
-            "confidence_gate",
-            lambda state: state["gate"]["decision"],
-            {"answer": "agent", "low_confidence": "fallback"},
-        )
+        graph.add_edge("confidence_gate", "agent")
         graph.add_conditional_edges("agent", self._after_agent, ["tools", END])
         graph.add_edge("tools", "agent")
-        graph.add_edge("fallback", END)
         # Conversations live in this in-memory saver, keyed by thread_id = conversation_id.
         # It is per process: history is lost when the server restarts, and it only works
         # with a single instance (another replica wouldn't see it). Use a persistent,
@@ -410,7 +406,6 @@ class LangGraphOrchestrator:
         _step("retrieve", "done", {"query": query, "document_ids": [s.id for s in sources]})
         return {
             "retrieved": [source.model_dump() for source in sources],
-            "messages": [HumanMessage(build_user_turn(question, sources))],
             "transcript": [_said("user", question)],
         }
 
@@ -419,21 +414,17 @@ class LangGraphOrchestrator:
         result = self._gate.assess(sources)
 
         _step("gate", "done", result.model_dump())
-        if result.decision == "answer":
+        grounded = result.decision == "answer"
+        if grounded:
             writer = get_stream_writer()
             for source in sources:
                 citation = {"doc_id": source.doc_id, "section": source.section}
                 writer({"kind": "citation", "citation": {**citation, "score": source.score}})
-        return {"gate": result.model_dump()}
-
-    async def _fallback(self, state: AgentState) -> AgentState:
-        _tokens(FALLBACK_REPLY)
-        _step("fallback", "done", {})
-        # Kept in the history so the next turn sees what the customer was told.
+        # Low confidence: the customer's message goes to the agent without the excerpts.
+        excerpts = sources if grounded else []
         return {
-            "reply": FALLBACK_REPLY,
-            "messages": [AIMessage(FALLBACK_REPLY)],
-            "transcript": [_said("assistant", FALLBACK_REPLY)],
+            "gate": result.model_dump(),
+            "messages": [HumanMessage(build_user_turn(state["question"], excerpts))],
         }
 
     def _after_agent(self, state: AgentState) -> str:
@@ -522,9 +513,11 @@ class LangGraphOrchestrator:
             # The tools node runs them and the model is called again with their results.
             return {"messages": [_without_empty_text(response)]}
 
+        grounded = state["gate"]["decision"] == "answer"
         citations = [
             {"doc_id": s.doc_id, "section": s.section, "score": s.score}
             for s in (RetrievedDocument(**source) for source in state["retrieved"])
+            if grounded
         ]
         # Everything the customer saw in this turn, e.g. "Let me check that." + the answer.
         reply = REPLY_SEPARATOR.join([*earlier, response.text] if response.text else earlier)

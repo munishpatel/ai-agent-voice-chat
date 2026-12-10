@@ -4,13 +4,12 @@ from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
-from pydantic import Field
 
 from app.agent import LangGraphOrchestrator
 from app.agent.events import AgentEvent, TokenEvent, ToolEndEvent, ToolStartEvent
 from app.rag import ConfidenceGate, RetrievedDocument, Retriever
 from app.tools import CustomerData, build_tools
-from tests.conftest import FakeChatModel, FakeVectorStore, make_message
+from tests.conftest import FakeVectorStore, ToolCallingModel, make_message
 
 REFUND_ARTICLE = RetrievedDocument(
     id="chunk-1",
@@ -27,16 +26,6 @@ PRIYA = {
     "role": "owner",
     "workspace": "nair-design",
 }
-
-
-class ToolCallingModel(FakeChatModel):
-    """FakeChatModel that accepts tools and records how they were bound."""
-
-    bindings: list[dict[str, Any]] = Field(default_factory=list)
-
-    def bind_tools(self, tools: Any, **kwargs: Any) -> "ToolCallingModel":
-        self.bindings.append({"tools": [tool.name for tool in tools], **kwargs})
-        return self
 
 
 def verify_call(email: str, phone_last4: str, call_id: str = "call-1") -> AIMessage:
