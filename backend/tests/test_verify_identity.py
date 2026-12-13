@@ -2,7 +2,6 @@ import asyncio
 import json
 from typing import Any
 
-import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent import LangGraphOrchestrator
@@ -41,11 +40,6 @@ def verify_call(email: str, phone_last4: str, call_id: str = "call-1") -> AIMess
         ],
         response_metadata={"model_name": "claude-haiku-5-5", "stop_reason": "tool_use"},
     )
-
-
-@pytest.fixture
-def customers() -> CustomerData:
-    return asyncio.run(CustomerData.load())
 
 
 def make_orchestrator(llm: ToolCallingModel, customers: CustomerData) -> LangGraphOrchestrator:
@@ -96,7 +90,10 @@ def test_success_verifies_and_streams_tool_events(customers: CustomerData) -> No
     assert tool_results(orchestrator, "c1") == [PRIYA]
     # The second model call sees the tool's result; tools are bound one call at a time.
     assert isinstance(llm.requests[1][-1], ToolMessage)
-    assert llm.bindings[0] == {"tools": ["verify_identity"], "parallel_tool_calls": False}
+    assert llm.bindings[0] == {
+        "tools": ["verify_identity", "get_subscription"],
+        "parallel_tool_calls": False,
+    }
 
 
 def test_wrong_phone_is_not_verified_and_never_says_which_detail(

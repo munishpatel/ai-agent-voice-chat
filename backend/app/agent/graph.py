@@ -79,7 +79,8 @@ class AgentState(TypedDict, total=False):
     # The confidence gate's result for the current turn (GateResult dict).
     gate: dict[str, Any]
     # Facts about the customer, for the whole conversation. The verify_identity tool sets
-    # verified_customer_id and failed_verifications; nothing sets the others yet.
+    # verified_customer_id and failed_verifications, get_subscription sets tier; nothing
+    # sets escalation yet.
     verified_customer_id: str | None  # default None: not verified
     tier: Tier | None  # default None: unknown
     failed_verifications: int  # default 0
