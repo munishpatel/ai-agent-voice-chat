@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Iterator
 from typing import Any
 
@@ -12,6 +13,7 @@ from qdrant_client import AsyncQdrantClient
 from app.core.config import Settings
 from app.main import create_app
 from app.rag import Document, RetrievedDocument, SearchFilter, VectorStoreStatus
+from app.tools import CustomerData
 
 
 @pytest.fixture
@@ -31,6 +33,12 @@ def client(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[Test
 
     with TestClient(create_app(settings)) as test_client:
         yield test_client
+
+
+@pytest.fixture
+def customers() -> CustomerData:
+    """The mock customer records in brightwave-kb/data/customers.json."""
+    return asyncio.run(CustomerData.load())
 
 
 class FakeVectorStore:

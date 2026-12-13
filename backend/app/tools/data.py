@@ -3,6 +3,7 @@
 import json
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import anyio
 from pydantic import BaseModel
@@ -15,6 +16,23 @@ CUSTOMERS_FILE = Path(__file__).resolve().parents[3] / "brightwave-kb" / "data" 
 MOCK_NOW = date(2026, 12, 1)
 
 
+class Subscription(BaseModel):
+    status: str  # active, trialing, past_due, suspended, read_only, cancelled...
+    billing_interval: Literal["monthly", "annual"] | None  # None on Free and trials
+    seats: int
+    current_period_end: date | None
+    auto_renew: bool
+    cancel_at_period_end: bool
+
+
+class Charge(BaseModel):
+    charge_id: str
+    date: date
+    amount: float
+    status: str  # paid, failed...
+    failure_reason: str | None = None
+
+
 class Customer(BaseModel):
     """One customer record. Fields the tools don't use yet are ignored."""
 
@@ -25,6 +43,8 @@ class Customer(BaseModel):
     role: str
     workspace: str
     tier: Tier
+    subscription: Subscription
+    recent_charges: list[Charge]
 
 
 class CustomerData:
@@ -37,6 +57,9 @@ class CustomerData:
     async def load(cls, path: Path = CUSTOMERS_FILE) -> "CustomerData":
         raw = json.loads(await anyio.Path(path).read_text())
         return cls([Customer.model_validate(record) for record in raw["customers"]])
+
+    def get(self, customer_id: str) -> Customer | None:
+        return next((c for c in self._customers if c.customer_id == customer_id), None)
 
     def find(self, email: str, phone_last4: str) -> Customer | None:
         """The customer whose email AND phone last 4 digits both match, if any."""
