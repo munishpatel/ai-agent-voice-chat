@@ -91,7 +91,7 @@ def test_success_verifies_and_streams_tool_events(customers: CustomerData) -> No
     # The second model call sees the tool's result; tools are bound one call at a time.
     assert isinstance(llm.requests[1][-1], ToolMessage)
     assert llm.bindings[0] == {
-        "tools": ["verify_identity", "get_subscription"],
+        "tools": [tool.name for tool in build_tools(customers)],
         "parallel_tool_calls": False,
     }
 

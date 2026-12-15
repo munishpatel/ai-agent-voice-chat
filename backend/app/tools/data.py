@@ -33,6 +33,23 @@ class Charge(BaseModel):
     failure_reason: str | None = None
 
 
+class Contract(BaseModel):
+    """An Enterprise contract. The dates that don't apply to its status are None."""
+
+    contract_id: str
+    status: str  # active, expired...
+    term_months: int
+    start_date: date
+    end_date: date
+    auto_renew: bool
+    non_renewal_notice_deadline: date | None = None
+    early_termination_allowed: bool
+    grace_period_ended: date | None = None
+    suspension_date: date | None = None
+    csm: str  # customer success manager
+    account_executive: str
+
+
 class Customer(BaseModel):
     """One customer record. Fields the tools don't use yet are ignored."""
 
@@ -45,6 +62,7 @@ class Customer(BaseModel):
     tier: Tier
     subscription: Subscription
     recent_charges: list[Charge]
+    contract: Contract | None
 
 
 class CustomerData:
