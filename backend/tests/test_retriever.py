@@ -1,8 +1,5 @@
 import asyncio
-import importlib
-import sys
 from collections.abc import Iterator
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,9 +8,7 @@ from qdrant_client import AsyncQdrantClient
 from app.api.deps import get_retriever
 from app.core.config import Settings
 from app.main import create_app
-from app.rag import Document, QdrantVectorStore, RetrievedDocument, Retriever, SearchFilter
-
-KB_DIR = Path(__file__).resolve().parents[2] / "brightwave-kb"
+from app.rag import QdrantVectorStore, RetrievedDocument, Retriever, SearchFilter
 
 # An unfiltered search ranks the enterprise guide in the top 4 for each of these.
 ENTERPRISE_FLAVOURED_QUERIES = [
@@ -22,27 +17,6 @@ ENTERPRISE_FLAVOURED_QUERIES = [
     "24/7 priority support",
     "How do I add more seats?",
 ]
-
-
-def load_kb_documents() -> list[Document]:
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(sys, "dont_write_bytecode", True)
-        patch.syspath_prepend(str(KB_DIR / "scripts"))
-        loader = importlib.import_module("load_to_backend")
-        return [Document(**loader.to_document(chunk)) for chunk in loader.chunk_all(KB_DIR)]
-
-
-@pytest.fixture(scope="module")
-def kb_store() -> QdrantVectorStore:
-    """In-memory Qdrant holding every real KB chunk. Embedded once for this module."""
-    store = QdrantVectorStore(AsyncQdrantClient(":memory:"), "kb", "BAAI/bge-small-en-v1.5")
-
-    async def load() -> None:
-        await store.ensure_collection()
-        await store.add(load_kb_documents())
-
-    asyncio.run(load())
-    return store
 
 
 @pytest.fixture

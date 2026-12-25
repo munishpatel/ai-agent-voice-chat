@@ -34,7 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ConfidenceGate.from_settings(settings),
             build_chat_model(settings),
             rewriter=build_rewrite_model(settings),
-            tools=build_tools(customers),
+            tools=build_tools(customers, app.state.retriever),
         )
         yield
 
