@@ -143,6 +143,17 @@ def _turn_replies(messages: list[BaseMessage]) -> list[AIMessage]:
     return replies[::-1]
 
 
+def _tool_citations(messages: list[BaseMessage]) -> list[dict[str, Any]]:
+    """Citations from the current turn's tool results (e.g. get_tier_guide's excerpts)."""
+    citations: list[dict[str, Any]] = []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if isinstance(message, ToolMessage) and isinstance(message.artifact, dict):
+            citations[:0] = message.artifact.get("citations", [])
+    return citations
+
+
 def _agent_iterations(messages: list[BaseMessage]) -> int:
     """Model calls made so far in the current turn."""
     return len(_turn_replies(messages))
@@ -441,7 +452,11 @@ class LangGraphOrchestrator:
         request: ToolCallRequest,
         execute: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command]],
     ) -> ToolMessage | Command:
-        """Run one tool call, reporting it as tool_start and tool_end events."""
+        """Run one tool call, reporting it as tool_start and tool_end events.
+
+        A tool's ToolMessage artifact may hold a `summary` (for tool_end) and `citations`
+        (sent as citation events, like the policy excerpts'); neither goes to the model.
+        """
         call = request.tool_call
         call_id, name = call["id"] or "", call["name"]
         writer = get_stream_writer()
@@ -455,6 +470,8 @@ class LangGraphOrchestrator:
                 ok = message.status != "error"
                 artifact = message.artifact if isinstance(message.artifact, dict) else {}
                 summary = str(artifact.get("summary") or message.text[:200])
+                for citation in artifact.get("citations", []):
+                    writer({"kind": "citation", "citation": citation})
             return result
         finally:
             duration_ms = round((time.perf_counter() - started) * 1000)
@@ -519,7 +536,7 @@ class LangGraphOrchestrator:
             {"doc_id": s.doc_id, "section": s.section, "score": s.score}
             for s in (RetrievedDocument(**source) for source in state["retrieved"])
             if grounded
-        ]
+        ] + _tool_citations(state["messages"])
         # Everything the customer saw in this turn, e.g. "Let me check that." + the answer.
         reply = REPLY_SEPARATOR.join([*earlier, response.text] if response.text else earlier)
         # The full AIMessage (thinking blocks included) is kept so the next turn

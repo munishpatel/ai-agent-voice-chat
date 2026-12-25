@@ -42,9 +42,12 @@ def verify_call(email: str, phone_last4: str, call_id: str = "call-1") -> AIMess
     )
 
 
-def make_orchestrator(llm: ToolCallingModel, customers: CustomerData) -> LangGraphOrchestrator:
-    retriever = Retriever(FakeVectorStore([REFUND_ARTICLE]), default_k=4)
-    return LangGraphOrchestrator(retriever, ConfidenceGate(0.0), llm, tools=build_tools(customers))
+def make_orchestrator(
+    llm: ToolCallingModel, customers: CustomerData, retriever: Retriever | None = None
+) -> LangGraphOrchestrator:
+    retriever = retriever or Retriever(FakeVectorStore([REFUND_ARTICLE]), default_k=4)
+    tools = build_tools(customers, retriever)
+    return LangGraphOrchestrator(retriever, ConfidenceGate(0.0), llm, tools=tools)
 
 
 def state_of(orchestrator: LangGraphOrchestrator, conversation_id: str) -> dict[str, Any]:
@@ -91,7 +94,7 @@ def test_success_verifies_and_streams_tool_events(customers: CustomerData) -> No
     # The second model call sees the tool's result; tools are bound one call at a time.
     assert isinstance(llm.requests[1][-1], ToolMessage)
     assert llm.bindings[0] == {
-        "tools": [tool.name for tool in build_tools(customers)],
+        "tools": [tool.name for tool in build_tools(customers, Retriever(FakeVectorStore(), 4))],
         "parallel_tool_calls": False,
     }
 
